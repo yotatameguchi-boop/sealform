@@ -20,10 +20,10 @@ Your server, database, logs and CDN only ever see ciphertext. Only the people ho
 > Status: v0.4, experimental. It has **not** been reviewed by an independent cryptographer yet. It is not published to npm. Install it straight from GitHub (it builds itself on install):
 >
 > ```bash
-> npm install github:yotatameguchi-boop/sealform#v0.4.0
+> npm install github:yotatameguchi-boop/sealform#v0.5.0
 > ```
 >
-> Without installing, read `npx sealform` below as `npx github:yotatameguchi-boop/sealform#v0.4.0`. Prebuilt `sealform.js`, the offline decryption tool and the WordPress plugin zip are attached to each [release](https://github.com/yotatameguchi-boop/sealform/releases). Read "What it does not protect against" below before using it for sensitive data.
+> Without installing, read `npx sealform` below as `npx github:yotatameguchi-boop/sealform#v0.5.0`. Prebuilt `sealform.js`, the offline decryption tool and the WordPress plugin zip are attached to each [release](https://github.com/yotatameguchi-boop/sealform/releases). Read "What it does not protect against" below before using it for sensitive data.
 
 ## Why
 
@@ -45,6 +45,8 @@ With sealform the server **never touches the plaintext**. If the server is breac
 | **Tamper detection** | The destination form and field name are bound to the ciphertext, so ciphertext moved to another form or field is rejected on decryption. (Re-sending the same ciphertext to the same form and field is *not* prevented; see the threat model.) |
 | **External monitoring** | `sealform check` verifies from outside that the served JavaScript is byte-identical to an official release and that the public keys have not been swapped. |
 | **Offline decryption** | The decryption tool for staff is a single HTML file whose CSP blocks all network access. |
+| **Bundle mode** | `data-sealform-bundle` seals every field, empty ones included, into one ciphertext so even which fields were empty stays hidden. |
+| **Passkey-protected keys** | Unlock private keys with Touch ID / Windows Hello / security keys (WebAuthn PRF) instead of a passphrase. |
 | **Paper recovery codes** | Print a private key as a checksummed code and keep it in a safe. |
 | **Server integrations** | Examples for Node, Express, Next.js, Flask and PHP, plus a WordPress (Contact Form 7) plugin. |
 
@@ -114,6 +116,10 @@ Add `--provenance` to verify that the served sealform.js carries a **build prove
 Exits with status 1 on problems. See the [GitHub Actions example](examples/github-actions/sealform-check.yml) for running it hourly.
 
 **Passing the check does not prove that the page actually encrypts.** It inspects the served HTML, public keys and sealform.js, not what other scripts on the page do or what a browser actually sends.
+
+### Passkeys instead of passphrases
+
+Run `npx sealform opener` (serves the offline opener at `http://localhost:8780/`) and use "create a passkey-protected key file". The private key is then wrapped with a key derived (HKDF) from the passkey's **PRF extension** output, so recipients unlock it with Touch ID, Windows Hello, iCloud Keychain, a YubiKey, etc. instead of typing a passphrase. Passkeys are bound to `localhost`, so they work only in the opener served this way (not from `file://`, not in the CLI). A PRF-capable passkey is required. **If the passkey is lost the file cannot be opened** — keep the passphrase key file or the paper recovery code.
 
 ### Paper recovery and key rotation
 

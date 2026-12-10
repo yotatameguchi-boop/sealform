@@ -20,7 +20,8 @@ import {
   type PrivateKeyEntry,
   type PublicKeyDoc,
 } from "./core.js";
-import { MIN_PASSPHRASE_LENGTH, protectPrivateKey, unlockPrivateKey } from "./keyfile.js";
+import { isPasskeyKeyFile, MIN_PASSPHRASE_LENGTH, protectPrivateKey, unlockPrivateKey } from "./keyfile.js";
+import { createServer } from "node:http";
 import { CHECK_SCOPE_NOTE, checkSite, worstLevel } from "./check.js";
 import { describePrivateKey, fromRecoveryCode, recoverySheetHtml, toRecoveryCode } from "./recovery.js";
 
@@ -61,6 +62,10 @@ const HELP = `sealform ${__SEALFORM_VERSION__} — Web フォームをブラウ�
 
   sealform sri
       同梱の sealform.js の integrity 値を表示する
+
+  sealform opener [--port <番号>]
+      復号ツールを http://localhost で開く（この端末だけから使える）。パスキーで守った鍵ファイルを
+      作る・使うときに必要（パスキーはファイルを直接開いたときには使えないため）
 
 パスフレーズは環境変数 SEALFORM_PASSPHRASE でも渡せる（自動化用）。`;
 
@@ -206,6 +211,9 @@ async function unlockAll(paths: string[]): Promise<PrivateKeyEntry[]> {
   const ring: PrivateKeyEntry[] = [];
   for (const p of paths) {
     const file = JSON.parse(await readFile(p, "utf8"));
+    if (isPasskeyKeyFile(file)) {
+      throw new Error(`${basename(p)} はパスキーで保護されています。パスキーはブラウザでしか使えないため、npx sealform opener で開いた復号ツールで復号してください`);
+    }
     ring.push(await unlockPrivateKey(file, await passphrase(`パスフレーズ（${basename(p)}）: `, false)));
   }
   return ring;
@@ -408,6 +416,42 @@ async function cmdCheck(args: string[]) {
   if (worst === "fail") process.exitCode = 1;
 }
 
+/**
+ * 復号ツールを http://localhost で配信する。WebAuthn（パスキー）は file:// では使えず、
+ * パスキーは登録したホスト名（rpId）に結びつくため、いつも同じ "localhost" で開けるようにする。
+ * 配信するのは同梱の HTML 1つだけで、ページからこのサーバーへの通信は無い（CSP で禁止している）。
+ */
+async function cmdOpener(args: string[]) {
+  const { values } = parseArgs({ args, options: { port: { type: "string", default: "8780" } } });
+  const port = Number(values.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("--port の値が不正です");
+  const html = await readFile(join(HERE, "sealform-opener.html"));
+  const server = createServer((req, res) => {
+    // 別のサイトから localhost を指す名前でたどり着かれても応じない（DNS リバインディング対策）
+    const host = (req.headers.host ?? "").toLowerCase();
+    if (host !== `localhost:${port}` || req.method !== "GET" || (req.url !== "/" && !req.url?.startsWith("/?"))) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("not found");
+    }
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+    });
+    res.end(html);
+  });
+  await new Promise<void>((ok, ng) => {
+    server.once("error", ng);
+    server.listen(port, "localhost", () => ok());
+  });
+  console.log(`復号ツール: http://localhost:${port}/
+  → ブラウザでこのアドレスを開いてください（この端末からだけ使えます）
+  → パスキーは "localhost" に結びつきます。いつもこのアドレス（ポート番号は変わっても可）で開いてください
+  → 終わったら Ctrl+C で止めてください`);
+}
+
 async function cmdSri() {
   const js = await readFile(join(HERE, "sealform.js"));
   console.log("sha384-" + createHash("sha384").update(js).digest("base64"));
@@ -422,6 +466,7 @@ async function main() {
     case "recovery": return cmdRecovery(rest);
     case "check": return cmdCheck(rest);
     case "sri": return cmdSri();
+    case "opener": return cmdOpener(rest);
     case "fingerprint": {
       const k = await loadPublicKey(JSON.parse(await readFile(rest[0]!, "utf8")));
       return console.log(k.doc.fingerprint);

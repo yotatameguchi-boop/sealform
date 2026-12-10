@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       sealform
  * Description:       フォームの入力をブラウザの中で耐量子ハイブリッド暗号（HPKE + X-Wing）で暗号化してから送ります。Contact Form 7 に対応。
- * Version:           0.4.0
+ * Version:           0.5.0
  * Requires at least: 6.4
  * Requires PHP:      7.4
  * License:           Apache-2.0
@@ -321,7 +321,7 @@ function sealform_settings_page()
         <?php if ($fps) : ?>
             <h2><?php esc_html_e('外からの点検', 'sealform'); ?></h2>
             <p><?php esc_html_e('別の PC や GitHub Actions から定期的に実行すると、JS や公開鍵の差し替えに気づけます。', 'sealform'); ?></p>
-            <pre style="white-space:pre-wrap">npx github:yotatameguchi-boop/sealform#v0.4.0 check <?php echo esc_html(home_url('/')); ?>&lt;フォームのあるページ&gt; --fingerprint "<?php echo esc_html(implode(' ', $fps)); ?>"</pre>
+            <pre style="white-space:pre-wrap">npx github:yotatameguchi-boop/sealform#v0.5.0 check <?php echo esc_html(home_url('/')); ?>&lt;フォームのあるページ&gt; --fingerprint "<?php echo esc_html(implode(' ', $fps)); ?>"</pre>
         <?php endif; ?>
     </div>
     <?php

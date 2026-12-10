@@ -1,6 +1,8 @@
 # 変更履歴
 
-## 未リリース
+## 0.5.0（2026-12-10）
+
+第三者レビュー前の自主的な改良。空欄の有無も隠せる一括暗号化、配布物の出所の証明、ファズテスト、パスキーで守る秘密鍵。
 
 ### 一括暗号化（空欄も隠す）
 - フォームに `data-sealform-bundle` を付けると、添付ファイル以外の全項目を空欄も含めて1つの暗号文にまとめて送る。v0.4.0 で残った「どの欄が空かがサーバーに分かる」を、必要なフォームでは隠せるようにした
@@ -14,6 +16,13 @@
 - Release ワークフローで、配布物（SHA256SUMS に載るすべて）に Sigstore の出所の証明（SLSA provenance）を付ける（`actions/attest-build-provenance`、SHA で固定）
 - `sealform check --provenance` で、配信中の sealform.js が公式リポジトリの Release ワークフローでビルドされたものかを GitHub CLI で確かめる（フォークは `--provenance-repo`）
 - GitHub Actions の点検の例を `--provenance` 付きにした
+
+### パスキーで秘密鍵を守る
+- 復号ツールで、パスフレーズの鍵ファイルから**パスキー（WebAuthn PRF 拡張）で開ける鍵ファイル**を作れるようにした。PRF の出力から HKDF-SHA256 で鍵を導き、AES-256-GCM で秘密鍵を包む。本人確認（指紋・顔・PIN）が必須
+- 作った直後にもう一度本人確認して開けることを確かめてから保存する。PRF に対応していないパスキーでは作らずに知らせる
+- `sealform opener` を追加。復号ツールを `http://localhost` で配信する（パスキーは file:// では使えず、ホスト名に結びつくため）。Host ヘッダーが `localhost:<port>` 以外の要求には応じない
+- `protectWithPasskey()` / `unlockWithPasskey()` / `passkeyRequestOf()` / `isPasskeyKeyFile()` を追加。CLI の `open` にパスキーの鍵ファイルを渡すと、復号ツールを案内する
+- Chromium の仮想の認証器（PRF 対応・非対応）で、登録から復号までを実ブラウザテストで確かめる
 
 ### ファズテスト
 - `test/fuzz.test.ts`（fast-check）を追加。壊れた・書き換えた暗号文、ファイル、公開鍵、復旧コード、秘密鍵ファイル、HTML を大量に与え、「落ちない（SealformError 以外の例外を出さない）」「書き換えた暗号文が別の中身として復号されない」を確かめる

@@ -121,6 +121,27 @@ sf1.<kid>.<meta>.<enc>.<ct>
 - AAD: `sealform-private-key.<kid>`
 - 開くときは `kid` を公開鍵から計算し直し、`m > 1 GiB` などの極端な値は拒否する。
 
+### パスキーで守った秘密鍵ファイル（v0.5.0〜）
+
+```json
+{
+  "sealform": 1,
+  "type": "private-key",
+  "kid": "...",
+  "publicKey": "<base64url>",
+  "kdf": { "alg": "webauthn-prf", "rpId": "localhost", "credentialId": "<パスキーの ID>", "salt": "<32 バイト>" },
+  "iv": "<12 バイト>",
+  "ciphertext": "<X-Wing 秘密鍵（32 バイトの種）を AES-256-GCM で暗号化したもの>",
+  "label": "相談員A の MacBook"
+}
+```
+
+- PRF: `credentialId` のパスキーに、WebAuthn の PRF 拡張で `eval.first = salt` を渡して得た 32 バイト（本人確認 `userVerification: "required"`）
+- 鍵: HKDF-SHA256(ikm = PRF の出力, salt = salt, info = `sealform-private-key-prf.v1.<kid>`) → AES-256 の鍵
+- AAD: パスフレーズのときと同じ `sealform-private-key.<kid>`
+- パスキーは `rpId` のホスト名に結びつく。sealform の復号ツールは `npx sealform opener` で `http://localhost` から配信する
+- WebAuthn の署名（assertion）は検証しない。鍵の材料は PRF の出力だけで、それはパスキーを持ち本人確認できる人にしか得られない
+
 ## 紙の復旧コード
 
 ```

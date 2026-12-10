@@ -35,6 +35,9 @@
   .scroll { overflow-x:auto; }
   a { color: var(--accent); }
   #sealed-files { margin: 8px 0 0; padding-left: 1.2em; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--accent); }
+  #pk-status[data-kind=error] { color: var(--err); }
 </style>
 </head>
 <body>
@@ -46,8 +49,21 @@
     <legend>1. 鍵</legend>
     <label for="key">秘密鍵ファイル（sealform-private-key-….json）。鍵を更新した場合は、古い鍵も一緒に選ぶと古い暗号文も開けます</label>
     <input id="key" type="file" accept=".json,application/json" multiple>
-    <label for="pass">パスフレーズ（鍵ごとに違う場合は、1つずつ実行してください）</label>
+    <label for="pass">パスフレーズ（鍵ごとに違う場合は、1つずつ実行してください。パスキーで守った鍵ファイルには不要です）</label>
     <input id="pass" type="password" autocomplete="off">
+
+    <details id="passkey-box">
+      <summary>パスキーで守った鍵ファイルを作る（パスフレーズの代わりに、指紋・顔・PIN で開けるようにする）</summary>
+      <p class="note" id="passkey-note">パスキーを失くすと、パスキーで守った鍵ファイルは開けません。<strong>元のパスフレーズの鍵ファイルか、紙の復旧コードを必ず残してください。</strong>パスキーの PRF 拡張に対応した端末・パスワード管理ソフトが必要です。</p>
+      <label for="pk-key">元の秘密鍵ファイル（パスフレーズで守ったもの）</label>
+      <input id="pk-key" type="file" accept=".json,application/json">
+      <label for="pk-pass">そのパスフレーズ</label>
+      <input id="pk-pass" type="password" autocomplete="off">
+      <label for="pk-label">パスキーの名前（例: 相談員A の MacBook）</label>
+      <input id="pk-label" type="text">
+      <div class="actions" style="margin-top:12px"><button id="pk-create" type="button">パスキーを登録して鍵ファイルを作る</button></div>
+      <p id="pk-status" role="status" aria-live="polite"></p>
+    </details>
   </fieldset>
 
   <fieldset>
