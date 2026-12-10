@@ -218,7 +218,8 @@ gh attestation verify sealform.js --repo yotatameguchi-boop/sealform --signer-wo
 ```bash
 npm install
 npm run build     # dist/ を作る
-npm test          # 単体テスト（90 件）
+npm test          # 単体テスト（ファズテストを含む）
+FUZZ_RUNS=5000 npx vitest run test/fuzz.test.ts   # ファズテストを多めに回す（python3・php があれば差分ファズも）
 npm run example   # http://localhost:8787 でデモ
 npx playwright install chromium firefox webkit
 npx playwright test --project=chromium --project=firefox --project=webkit   # 実ブラウザで送信して中身を確かめる

@@ -16,7 +16,8 @@ sealform への関心をありがとうございます。試作段階なので�
 ```bash
 npm install
 npm run build
-npm test                         # 単体テスト
+npm test                         # 単体テスト（ファズテストを含む）
+FUZZ_RUNS=5000 npx vitest run test/fuzz.test.ts  # ファズテストを多めに回す
 node examples/shared/demo.mjs    # デモ用の鍵を作る
 npx playwright install chromium firefox webkit
 npx playwright test --project=chromium --project=firefox --project=webkit

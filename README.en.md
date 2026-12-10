@@ -154,7 +154,7 @@ A recovery code **is** the private key, without a passphrase. Store the paper so
 ```bash
 npm install
 npm run build
-npm test
+npm test   # unit tests, including fuzz tests (FUZZ_RUNS=5000 for more)
 npm run example   # demo at http://localhost:8787
 ```
 

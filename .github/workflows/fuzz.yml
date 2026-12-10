@@ -1,0 +1,33 @@
+# 週に1回、ファズテスト（test/fuzz.test.ts）を通常の100倍の回数で回す。
+# 対応する最も古い PHP（7.4）と Python（3.9）で、Node との判定の食い違いも探す（差分ファズ）。
+name: Fuzz
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "FUZZ_RUNS（基準の回数）"
+        default: "20000"
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.9"
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "7.4"
+      - run: npm ci
+      - run: npx vitest run test/fuzz.test.ts
+        env:
+          FUZZ_RUNS: ${{ inputs.runs || '20000' }}

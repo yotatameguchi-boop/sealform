@@ -27,7 +27,11 @@ _FORM_PAD = 256
 
 
 def _b64url(s: str) -> bytes:
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    # 正規の表記だけを受け付ける（同じ暗号文の別の書き方で、ハッシュによる重複の拒否をすり抜けられないように）
+    out = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if base64.urlsafe_b64encode(out).decode("ascii").rstrip("=") != s:
+        raise ValueError("non-canonical base64url")
+    return out
 
 
 def _meta(part: str, version: int):

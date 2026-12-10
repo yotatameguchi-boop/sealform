@@ -15,6 +15,13 @@
 - `sealform check --provenance` で、配信中の sealform.js が公式リポジトリの Release ワークフローでビルドされたものかを GitHub CLI で確かめる（フォークは `--provenance-repo`）
 - GitHub Actions の点検の例を `--provenance` 付きにした
 
+### ファズテスト
+- `test/fuzz.test.ts`（fast-check）を追加。壊れた・書き換えた暗号文、ファイル、公開鍵、復旧コード、秘密鍵ファイル、HTML を大量に与え、「落ちない（SealformError 以外の例外を出さない）」「書き換えた暗号文が別の中身として復号されない」を確かめる
+- 書き換えた入力で Node・PHP・Python の検証関数の判定が一致することも確かめる（差分ファズ）。週1回、100倍の回数で回す（`.github/workflows/fuzz.yml`）
+- **見つかった問題（修正済み）**
+  - 長さが 4 で割って 1 余る base64url の部分を含む暗号文で、`open()` などが `SealformError` ではない例外（InvalidCharacterError）を投げていた。暗号文が壊れている（`bad-token`）として扱うようにした
+  - base64url の末尾の余りのビットが 0 でない「正規でない表記」を受け付けていたため、**同じ暗号文を別の文字列で書けた**。復号結果は変わらないが、README で勧めていた「暗号文のハッシュで重複を拒否する」運用をすり抜けられた。Node・PHP・Python のすべてで正規の表記だけを受け付けるようにし、共通ベクタに2件を足した
+
 ## 0.4.0（2026-10-14）
 
 外部レビュー（v0.3.0 対象）の指摘への対応。平文が送られうる経路を閉じた。

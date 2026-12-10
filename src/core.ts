@@ -476,7 +476,16 @@ function parseHead(metaPart: string, rcptPart: string) {
 }
 
 function parseToken(token: string, trim = true): Parsed {
-  const t = trim ? token.trim() : token;
+  try {
+    return parseTokenInner(trim ? token.trim() : token);
+  } catch (e) {
+    // base64url の読み取りの失敗なども、暗号文が壊れているとして扱う
+    if (e instanceof SealformError) throw e;
+    throw new SealformError("bad-token", "暗号文が壊れています");
+  }
+}
+
+function parseTokenInner(t: string): Parsed {
   const m2 = SF2_RE.exec(t);
   if (m2) {
     const { meta, entries } = parseHead(m2[1]!, m2[2]!);
@@ -514,6 +523,15 @@ function parseToken(token: string, trim = true): Parsed {
 }
 
 function parseFile(data: Uint8Array): Parsed {
+  try {
+    return parseFileInner(data);
+  } catch (e) {
+    if (e instanceof SealformError) throw e;
+    throw new SealformError("bad-token", "sealform で暗号化したファイルではありません");
+  }
+}
+
+function parseFileInner(data: Uint8Array): Parsed {
   const bad = () => new SealformError("bad-token", "sealform で暗号化したファイルではありません");
   if (data.length < 8 || FILE_MAGIC.some((b, i) => data[i] !== b)) throw bad();
   const headLen = new DataView(data.buffer, data.byteOffset).getUint32(4);

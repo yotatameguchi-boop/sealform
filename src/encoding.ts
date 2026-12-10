@@ -12,12 +12,17 @@ export function b64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/**
+ * base64url（パディング無し）を読む。**正規の表記だけ**を受け付ける（末尾の余りのビットが 0 でないものは拒否）。
+ * 同じ暗号文に複数の書き方があると、暗号文のハッシュで重複を弾く運用をすり抜けられるため。
+ */
 export function fromB64url(s: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error("base64url の形式が不正です");
+  if (!/^[A-Za-z0-9_-]*$/.test(s) || s.length % 4 === 1) throw new Error("base64url の形式が不正です");
   const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  if (b64url(out) !== s) throw new Error("base64url の表記が正規ではありません");
   return out;
 }
 

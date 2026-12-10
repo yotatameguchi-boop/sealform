@@ -18,7 +18,12 @@ if (!function_exists('sealform_is_sealed')) {
         }
         $b = strtr($s, '-_', '+/');
         $b .= str_repeat('=', (4 - strlen($b) % 4) % 4);
-        return base64_decode($b, true);
+        $out = base64_decode($b, true);
+        // 正規の表記だけを受け付ける（同じ暗号文の別の書き方で、ハッシュによる重複の拒否をすり抜けられないように）
+        if ($out === false || rtrim(strtr(base64_encode($out), '+/', '-_'), '=') !== $s) {
+            return false;
+        }
+        return $out;
     }
 
     /** 見出しの JSON を確かめて返す。不正なら null。 */
