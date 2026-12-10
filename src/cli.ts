@@ -1,6 +1,7 @@
 import { readFile, writeFile, access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { createInterface } from "node:readline/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +30,16 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 const HELP = `sealform ${__SEALFORM_VERSION__} — Web フォームをブラウザ内で暗号化する
 
-使い方:
+はじめかた（3ステップ）:
+  1. npx sealform init       … 鍵とサイトに置くファイルを作る（質問に2つ答えるだけ）
+  2. 作られたファイルをサイトに置き、フォームに script と属性をコピーする
+  3. npx sealform opener     … 届いた相談を、ブラウザの復号ツールで開く
+
+  sealform init [--dir <フォルダ>] [--label <担当者の名前>] [--action <送信先>]
+      鍵を作り、サイトに置くファイル（鍵の束・sealform.js・フォームの例）をまとめて用意する。
+      同じフォルダでもう一度実行すると、担当者を1人増やす
+
+詳しい使い方:
   sealform keygen [--out <dir>] [--days <n>] [--label <名前>]
       鍵ペアを作る。sealform-key-<kid>.json（公開鍵）と
       sealform-private-key-<kid>.json（秘密鍵・パスフレーズで保護）を出力する
@@ -50,7 +60,7 @@ const HELP = `sealform ${__SEALFORM_VERSION__} — Web フォームをブラウ�
   sealform recovery import [--out <dir>]
       復旧コードから秘密鍵ファイルを作り直す（新しいパスフレーズを決める）
 
-  sealform check <url> [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...] [--bundle] [--provenance]
+  sealform check <url> [--keys <鍵の束.json>] [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...] [--bundle] [--provenance]
                       [--script-hash <sha384-...>] [--json]
       公開中のページを外から点検する（JS・公開鍵の差し替え、送信ボタンの保護など）
       --form-action と --sealed-field で、守られているべきフォームと項目を登録できる
@@ -146,6 +156,104 @@ async function cmdKeygen(args: string[]) {
 指紋:   ${kp.publicDoc.fingerprint}
 有効期限: ${kp.publicDoc.expires}
   → 秘密鍵の紛失に備えて、sealform recovery export ${basename(privPath)} で紙の控えを作れます`);
+}
+
+async function ask(question: string, fallback: string): Promise<string> {
+  if (!process.stdin.isTTY) return fallback;
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(question)).trim() || fallback;
+  } finally {
+    rl.close();
+  }
+}
+
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/**
+ * はじめての設定を3ステップで済ませる。
+ * 1. 担当者の名前 2. パスフレーズ 3. ファイルを書き出す（秘密鍵・鍵の束・sealform.js・フォームの例）
+ * 同じフォルダで再び実行すると、鍵の束に担当者を足し、フォームの例の指紋も更新する。
+ */
+async function cmdInit(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      dir: { type: "string", default: "sealform-setup" },
+      label: { type: "string" },
+      action: { type: "string", default: "/contact" },
+      days: { type: "string", default: "365" },
+    },
+  });
+  const dir = resolve(values.dir!);
+  const setPath = join(dir, "sealform-key.json");
+  const set = await readKeySet(setPath);
+  const days = Number(values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error("--days は 1〜3650 の整数で指定してください");
+  const adding = set.keys.length > 0;
+  process.stderr.write(adding ? `${setPath} に担当者を1人足します\n\n` : "sealform の設定を始めます\n\n");
+
+  const n = set.keys.length + 1;
+  process.stderr.write("[1/3] 担当者\n");
+  const label = values.label ?? (await ask(`  名前（表示用。例: 相談員A）[担当者${n}]: `, `担当者${n}`));
+
+  process.stderr.write(`\n[2/3] 秘密鍵を守るパスフレーズ（${MIN_PASSPHRASE_LENGTH} 文字以上。あとでパスキーにも切り替えられます）\n`);
+  const pass = await passphrase("  パスフレーズ: ", true);
+
+  const kp = await generateKeyPair({ validDays: days, label });
+  const file = await protectPrivateKey(kp.privateKey, kp.publicDoc.publicKey, pass);
+  kp.privateKey.fill(0);
+  set.keys.push(kp.publicDoc);
+  await loadKeys(set); // 上限や重複を確かめてから書き出す
+  const fps = set.keys.filter((k) => Date.parse(k.expires) > Date.now()).map((k) => k.fingerprint);
+
+  await mkdir(dir, { recursive: true });
+  const privName = `sealform-private-key-${kp.publicDoc.kid}.json`;
+  await writeFile(join(dir, privName), JSON.stringify(file, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  await writeFile(setPath, JSON.stringify(set, null, 2) + "\n");
+  const js = await readFile(join(HERE, "sealform.js"));
+  await writeFile(join(dir, "sealform.js"), js);
+  const integrity = "sha384-" + createHash("sha384").update(js).digest("base64");
+  const action = escHtml(values.action!);
+  await writeFile(join(dir, "form-example.html"), `<!-- sealform のフォームの例。<script> と <form> の属性を、相談フォームにコピーしてください -->
+<script src="/sealform.js" integrity="${integrity}" crossorigin="anonymous" defer></script>
+
+<form method="post" action="${action}" enctype="multipart/form-data"
+      data-sealform-key="/.well-known/sealform-key.json"
+      data-sealform-fingerprint="${fps.join(" ")}">
+  <label for="name">お名前（匿名可）</label>
+  <input id="name" name="name">
+  <label for="message">相談内容</label>
+  <textarea id="message" name="message" required></textarea>
+  <label for="attachment">添付ファイル（任意）</label>
+  <input id="attachment" type="file" name="attachment">
+  <p data-sealform-status aria-live="polite"></p>
+  <!-- 送信ボタンは disabled のまま。暗号化の準備ができたら sealform が押せるようにします -->
+  <button type="submit" disabled data-sealform-submit>暗号化して送信</button>
+</form>
+`);
+
+  process.stderr.write(`\n[3/3] ファイルを作りました: ${dir}\n`);
+  console.log(`
+  ${privName}
+      ${label} の秘密鍵。この人の手元だけに置き、サーバーには置かないでください
+  sealform-key.json   → サイトの /.well-known/sealform-key.json に置く（担当者 ${set.keys.length} 人分）
+  sealform.js         → サイトの /sealform.js に置く
+  form-example.html   → <script> と <form> の属性を、相談フォームにコピーする
+
+次にやること:
+  1. sealform-key.json と sealform.js をサイトに置き、フォームを form-example.html のとおりにする
+     （受け取る側の処理は README の「サーバー側」を参照。届くのは暗号文だけです）
+  2. 届いた相談は npx sealform opener で開いた画面で読む（鍵を選ぶ → 貼る → 開く）
+  3. 外から見張るなら: npx sealform check https://<サイト>/<フォームのページ> --keys ${relativeOrAbs(setPath)} --provenance
+
+担当者を増やすときは、同じフォルダで npx sealform init --dir ${relativeOrAbs(dir)} をもう一度実行してください。
+秘密鍵の紛失に備えて、npx sealform recovery export ${relativeOrAbs(join(dir, privName))} で紙の控えを作れます。`);
+}
+
+function relativeOrAbs(p: string) {
+  const cwd = process.cwd();
+  return p.startsWith(cwd + "/") ? p.slice(cwd.length + 1) : p;
 }
 
 async function readKeySet(path: string): Promise<KeySetDoc> {
@@ -391,14 +499,19 @@ async function cmdCheck(args: string[]) {
       bundle: { type: "boolean" },
       provenance: { type: "boolean" },
       "provenance-repo": { type: "string" },
+      keys: { type: "string" },
       "script-hash": { type: "string", multiple: true },
       json: { type: "boolean" },
     },
   });
   const url = positionals[0];
   if (!url) throw new Error("点検するページの URL を指定してください");
+  // --keys: 手元の鍵の束から、有効な鍵の指紋を読む（--fingerprint を並べる代わり）
+  const fromKeys = values.keys
+    ? (await readKeySet(values.keys)).keys.filter((k) => Date.parse(k.expires) > Date.now()).map((k) => k.fingerprint)
+    : [];
   const findings = await checkSite(url, {
-    fingerprints: (values.fingerprint ?? []).flatMap((f) => f.split(/[\s,]+/)).filter(Boolean),
+    fingerprints: [...fromKeys, ...(values.fingerprint ?? []).flatMap((f) => f.split(/[\s,]+/)).filter(Boolean)],
     knownScriptHashes: [...(await bundledScriptHashes()), ...(values["script-hash"] ?? [])],
     formActions: values["form-action"],
     sealedFields: values["sealed-field"],
@@ -460,6 +573,7 @@ async function cmdSri() {
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   switch (cmd) {
+    case "init": return cmdInit(rest);
     case "keygen": return cmdKeygen(rest);
     case "keys": return cmdKeys(rest);
     case "open": return cmdOpen(rest);

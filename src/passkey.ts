@@ -69,6 +69,8 @@ export async function registerPasskey(p: { kid: string; label: string }): Promis
   credentialId: Uint8Array;
   salt: Uint8Array;
   prf: Uint8Array;
+  /** PRF の値を、登録とは別の本人確認（get）で得たか。得ていれば、作った鍵ファイルを開けることも確かめ済み。 */
+  checked: boolean;
 }> {
   const why = passkeyUnavailableReason();
   if (why) throw new Error(why);
@@ -103,5 +105,5 @@ export async function registerPasskey(p: { kid: string; label: string }): Promis
   const first = prf?.results?.first;
   const out = first ? toBytes(first).slice() : await evaluatePasskey({ rpId, credentialId, salt });
   if (out.length !== 32) throw new Error("パスキーの PRF の出力が想定と違います");
-  return { rpId, credentialId, salt, prf: out };
+  return { rpId, credentialId, salt, prf: out, checked: !first };
 }

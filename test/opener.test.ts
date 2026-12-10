@@ -45,14 +45,17 @@ describe("オフライン復号ツール", () => {
     const tBoth = await seal([ka!, kb!], "2人宛ての相談", { form: "/contact", field: "message" });
     const sf = await sealFile([ka!, kb!], new TextEncoder().encode("添付の中身"), { name: "../写真.txt", type: "text/plain" }, { form: "/contact", field: "attachment" });
 
+    expect($("pass-row").hidden).toBe(true); // 鍵を選ぶまでパスフレーズの欄は出さない
     setFiles($("key"), [keyFileA, keyFileOld]);
+    await until(() => $("key-info").textContent!.includes("パスフレーズで開く鍵 2 個"));
+    expect($("pass-row").hidden).toBe(false);
     $<HTMLInputElement>("pass").value = PASS;
     $<HTMLTextAreaElement>("tokens").value = `時刻,本文\nx,"${tOld}"\ny,"${tBoth}"`;
     setFiles($("tokens-file"), [new File([sf as BlobPart], "668cc579.sf")]);
     await until(() => $("sealed-files").children.length === 1);
 
     $("run").click();
-    await until(() => status().includes("件を復号しました"));
+    await until(() => status().includes("件を開きました"));
     expect(status()).toContain("3 件中 3 件");
     const r = rows();
     expect(r[0]).toContain("更新前の相談");
@@ -65,17 +68,29 @@ describe("オフライン復号ツール", () => {
   it("鍵を持っていない暗号文や、パスフレーズ違いの鍵はその旨を表示する", async () => {
     const kb = await loadPublicKey(b.publicDoc);
     setFiles($("key"), [keyFileA]);
+    await until(() => $("key-info").textContent!.includes("パスフレーズで開く鍵 1 個"));
     $<HTMLInputElement>("pass").value = PASS;
     $<HTMLTextAreaElement>("tokens").value = await seal(kb, "Bだけ宛て", { form: "/contact", field: "message" });
     $("clear").click();
     $<HTMLTextAreaElement>("tokens").value = await seal(kb, "Bだけ宛て", { form: "/contact", field: "message" });
     $<HTMLInputElement>("pass").value = PASS;
     $("run").click();
-    await until(() => status().includes("件を復号しました"));
+    await until(() => status().includes("件を開きました"));
     expect(rows()[0]).toContain("開ける鍵を持っていません");
 
+    // file:// 相当（happy-dom）ではパスキーが使えないので、登録の案内は出さない
+    expect($("passkey-offer").hidden).toBe(true);
     $<HTMLInputElement>("pass").value = "wrong passphrase!!";
     $("run").click();
     await until(() => status().includes("パスフレーズが違う"));
+  });
+
+  it("パスフレーズを入れずに開こうとしたら、その欄に案内する", async () => {
+    setFiles($("key"), [keyFileA]);
+    await until(() => $("key-info").textContent!.includes("1 個"));
+    $<HTMLTextAreaElement>("tokens").value = await seal(await loadPublicKey(a.publicDoc), "x", { form: "/c", field: "m" });
+    $<HTMLInputElement>("pass").value = "";
+    $("run").click();
+    expect(status()).toContain("パスフレーズを入れてください");
   });
 });

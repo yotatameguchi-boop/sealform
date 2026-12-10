@@ -23,35 +23,44 @@ test("パスキーで守った鍵ファイルを作り、パスフレーズ無�
     },
   });
 
+  // デモの鍵の束に宛てた暗号文（文字列とフォーム一式）
+  const keys = await loadKeys(JSON.parse(readFileSync(join(DATA, "sealform-key.json"), "utf8")));
+  const t1 = await seal(keys, "パスキーで開く相談内容", { form: "/contact", field: "message" });
+  const t2 = await sealForm(keys, [["name", ["匿名"]], ["message", ["一括のほう"]]], { form: "/contact-bundle", field: "sealform" });
+
+  // 1回目: パスフレーズで開く（1 鍵を選ぶ → 2 貼る → 3 開く）。開けたらパスキーの登録を案内される
   await page.goto("/opener");
-  await page.locator("#passkey-box summary").click();
-  await expect(page.locator("#pk-create")).toBeEnabled();
-  await page.setInputFiles("#pk-key", demoKeyFile());
-  await page.fill("#pk-pass", "demo-passphrase-123");
-  await page.fill("#pk-label", "テスト端末");
+  await expect(page.locator("#pass-row")).toBeHidden();
+  await page.setInputFiles("#key", demoKeyFile());
+  await expect(page.locator("#pass-row")).toBeVisible();
+  await page.fill("#pass", "demo-passphrase-123");
+  await page.fill("#tokens", t1);
+  await page.click("#run");
+  await expect(page.locator("#status")).toContainText("1 件中 1 件を開きました");
+  await expect(page.locator("#passkey-offer")).toBeVisible();
   const downloadP = page.waitForEvent("download");
   await page.click("#pk-create");
   await page.locator("#pk-status a").click();
+  await expect(page.locator("#pk-create")).toBeHidden();
   const download = await downloadP;
   expect(download.suggestedFilename()).toMatch(/^sealform-private-key-[0-9a-f]{16}-passkey\.json$/);
   const passkeyFile = readFileSync(await download.path());
   const parsed = JSON.parse(passkeyFile.toString("utf8"));
   expect(isPasskeyKeyFile(parsed)).toBe(true);
   expect(parsed.kdf.rpId).toBe("localhost");
-  expect(parsed.label).toBe("テスト端末");
   // 登録したパスキーは1つ
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
   expect(credentials).toHaveLength(1);
 
-  // デモの鍵の束に宛てた暗号文（文字列とフォーム一式）を、パスキーの鍵ファイルだけで開く
-  const keys = await loadKeys(JSON.parse(readFileSync(join(DATA, "sealform-key.json"), "utf8")));
-  const t1 = await seal(keys, "パスキーで開く相談内容", { form: "/contact", field: "message" });
-  const t2 = await sealForm(keys, [["name", ["匿名"]], ["message", ["一括のほう"]]], { form: "/contact-bundle", field: "sealform" });
+  // 2回目: パスキーの鍵ファイルだけで開く（パスフレーズの欄は出ない）
   await page.reload();
   await page.setInputFiles("#key", { name: download.suggestedFilename(), mimeType: "application/json", buffer: passkeyFile });
+  await expect(page.locator("#key-info")).toContainText("パスキー");
+  await expect(page.locator("#pass-row")).toBeHidden();
   await page.fill("#tokens", `${t1}\n${t2}`);
   await page.click("#run");
-  await expect(page.locator("#status")).toContainText("2 件中 2 件を復号しました");
+  await expect(page.locator("#status")).toContainText("2 件中 2 件を開きました");
+  await expect(page.locator("#passkey-offer")).toBeHidden(); // パスキーで開いたので案内は出さない
   await expect(page.locator("#results")).toContainText("パスキーで開く相談内容");
   await expect(page.locator("#results")).toContainText("一括のほう");
 
@@ -73,10 +82,13 @@ test("PRF に対応していない認証器では、鍵ファイルを作らず�
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: false, automaticPresenceSimulation: true },
   });
+  const keys = await loadKeys(JSON.parse(readFileSync(join(DATA, "sealform-key.json"), "utf8")));
   await page.goto("/opener");
-  await page.locator("#passkey-box summary").click();
-  await page.setInputFiles("#pk-key", demoKeyFile());
-  await page.fill("#pk-pass", "demo-passphrase-123");
+  await page.setInputFiles("#key", demoKeyFile());
+  await page.fill("#pass", "demo-passphrase-123");
+  await page.fill("#tokens", await seal(keys, "x", { form: "/contact", field: "message" }));
+  await page.click("#run");
+  await expect(page.locator("#passkey-offer")).toBeVisible();
   await page.click("#pk-create");
   await expect(page.locator("#pk-status")).toContainText("PRF", { timeout: 30_000 });
   await expect(page.locator("#pk-status a")).toHaveCount(0);

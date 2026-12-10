@@ -25,6 +25,14 @@ Your server, database, logs and CDN only ever see ciphertext. Only the people ho
 >
 > Without installing, read `npx sealform` below as `npx github:yotatameguchi-boop/sealform#v0.5.0`. Prebuilt `sealform.js`, the offline decryption tool and the WordPress plugin zip are attached to each [release](https://github.com/yotatameguchi-boop/sealform/releases). Read "What it does not protect against" below before using it for sensitive data.
 
+## Quick start (3 steps)
+
+1. **Set up** — `npx sealform init` asks two questions and writes `sealform-setup/`: the recipient's private key, the key set (`sealform-key.json`), `sealform.js`, and `form-example.html` with `integrity` and fingerprints filled in. Run it again to add another recipient.
+2. **Publish** — put `sealform-key.json` at `/.well-known/sealform-key.json` and `sealform.js` at `/sealform.js`, and copy the `<script>` line and `<form>` attributes from `form-example.html`. The server just stores what it receives.
+3. **Read** — `npx sealform opener`, then "choose key → paste → open". After opening with a passphrase it offers to switch to a passkey (fingerprint / face / PIN).
+
+To monitor from outside, run the `npx sealform check … --keys sealform-setup/sealform-key.json --provenance` command that `init` prints. Details follow below.
+
 ## Why
 
 HTTPS only protects data in transit. The moment a submission reaches your server it is plaintext again, and it spreads into databases, access logs, error trackers, backups, CDNs and WAFs.
@@ -119,7 +127,7 @@ Exits with status 1 on problems. See the [GitHub Actions example](examples/githu
 
 ### Passkeys instead of passphrases
 
-Run `npx sealform opener` (serves the offline opener at `http://localhost:8780/`) and use "create a passkey-protected key file". The private key is then wrapped with a key derived (HKDF) from the passkey's **PRF extension** output, so recipients unlock it with Touch ID, Windows Hello, iCloud Keychain, a YubiKey, etc. instead of typing a passphrase. Passkeys are bound to `localhost`, so they work only in the opener served this way (not from `file://`, not in the CLI). A PRF-capable passkey is required. **If the passkey is lost the file cannot be opened** — keep the passphrase key file or the paper recovery code.
+Run `npx sealform opener` (serves the offline opener at `http://localhost:8780/`) and open your messages with the passphrase key once; the tool then offers to register a passkey and save a `…-passkey.json` key file. The private key is then wrapped with a key derived (HKDF) from the passkey's **PRF extension** output, so recipients unlock it with Touch ID, Windows Hello, iCloud Keychain, a YubiKey, etc. instead of typing a passphrase. Passkeys are bound to `localhost`, so they work only in the opener served this way (not from `file://`, not in the CLI). A PRF-capable passkey is required. **If the passkey is lost the file cannot be opened** — keep the passphrase key file or the paper recovery code.
 
 ### Paper recovery and key rotation
 

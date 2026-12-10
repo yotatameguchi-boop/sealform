@@ -1,14 +1,23 @@
 // オフライン復号ツール（dist/sealform-opener.html に1ファイルとして埋め込まれる）
+//
+// 使う人の手順は3つだけ: 1. 鍵を選ぶ 2. 暗号文を入れる 3. 開く
+// - パスフレーズの入力欄は、パスフレーズで守った鍵を選んだときだけ出す
+// - パスキーで守った鍵は、開くときに本人確認（指紋・顔・PIN）を求める
+// - パスフレーズの鍵で開けたら、その場で「次からパスキーで開く」を案内する
 import { findTokens, isSealedFile, openAny, openFile, safeFileName, type PrivateKeyEntry } from "./core.js";
 import { isPasskeyKeyFile, passkeyRequestOf, protectWithPasskey, unlockPrivateKey, unlockWithPasskey } from "./keyfile.js";
 import { evaluatePasskey, passkeyUnavailableReason, registerPasskey } from "./passkey.js";
+import { toHex } from "./encoding.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const keyInput = $<HTMLInputElement>("key");
+const keyInfo = $<HTMLElement>("key-info");
+const passRow = $<HTMLElement>("pass-row");
 const passInput = $<HTMLInputElement>("pass");
 const tokensInput = $<HTMLTextAreaElement>("tokens");
 const fileInput = $<HTMLInputElement>("tokens-file");
+const drop = $<HTMLElement>("drop");
 const fileList = $<HTMLUListElement>("sealed-files");
 const formInput = $<HTMLInputElement>("expect-form");
 const runBtn = $<HTMLButtonElement>("run");
@@ -16,35 +25,28 @@ const clearBtn = $<HTMLButtonElement>("clear");
 const statusEl = $<HTMLElement>("status");
 const results = $<HTMLTableSectionElement>("results");
 const table = $<HTMLTableElement>("result-table");
+const offer = $<HTMLElement>("passkey-offer");
+const pkCreate = $<HTMLButtonElement>("pk-create");
+const pkStatus = $<HTMLElement>("pk-status");
 
+/** 選んだ鍵ファイル（中身を読んだもの）。 */
+let keyFiles: { name: string; file: unknown; passkey: boolean }[] = [];
 /** 読み込んだ暗号化ファイル（.sf）。テキストのファイルは暗号文の欄に足す。 */
 let sealedFiles: { name: string; data: Uint8Array }[] = [];
-/** 復号したファイルのダウンロード用 URL。消去するときに解放する。 */
+/** ダウンロード用 URL。消去するときに解放する。 */
 let objectUrls: string[] = [];
-
-function renderFileList() {
-  fileList.replaceChildren(
-    ...sealedFiles.map((f) => {
-      const li = document.createElement("li");
-      li.textContent = `${f.name}（${f.data.length.toLocaleString()} バイト）`;
-      return li;
-    }),
-  );
-}
-
-fileInput.addEventListener("change", async () => {
-  for (const f of Array.from(fileInput.files ?? [])) {
-    const data = new Uint8Array(await f.arrayBuffer());
-    if (isSealedFile(data)) sealedFiles.push({ name: f.name, data });
-    else tokensInput.value += (tokensInput.value ? "\n" : "") + new TextDecoder().decode(data);
-  }
-  fileInput.value = "";
-  renderFileList();
-});
+/** パスフレーズで開けた鍵。パスキーの登録に使うため、案内を出している間だけ持っておく（最長 5 分）。 */
+let forPasskey: { kid: string; publicKey: string; privateKey: Uint8Array }[] = [];
+let forPasskeyTimer: number | undefined;
 
 function say(msg: string, kind: "info" | "error" = "info") {
   statusEl.textContent = msg;
   statusEl.dataset.kind = kind;
+}
+
+function pkSay(msg: string | Node, kind: "info" | "error" = "info") {
+  pkStatus.replaceChildren(msg);
+  pkStatus.dataset.kind = kind;
 }
 
 function row(cells: (string | Node)[], cls?: string) {
@@ -63,39 +65,126 @@ function releaseUrls() {
   objectUrls = [];
 }
 
+function forgetForPasskey() {
+  forPasskey.forEach((k) => k.privateKey.fill(0));
+  forPasskey = [];
+  clearTimeout(forPasskeyTimer);
+  offer.hidden = true;
+}
+
+// ---------------------------------------------------------------- 1. 鍵を選ぶ
+
+keyInput.addEventListener("change", async () => {
+  keyFiles = [];
+  const bad: string[] = [];
+  for (const f of Array.from(keyInput.files ?? [])) {
+    try {
+      const file = JSON.parse(await f.text());
+      keyFiles.push({ name: f.name, file, passkey: isPasskeyKeyFile(file) });
+    } catch {
+      bad.push(f.name);
+    }
+  }
+  const pk = keyFiles.filter((k) => k.passkey).length;
+  const pw = keyFiles.length - pk;
+  passRow.hidden = pw === 0;
+  const parts = [];
+  if (pw) parts.push(`パスフレーズで開く鍵 ${pw} 個`);
+  if (pk) parts.push(`パスキー（指紋・顔・PIN）で開く鍵 ${pk} 個`);
+  keyInfo.textContent =
+    (parts.length ? `選んだ鍵: ${parts.join("・")}` : "鍵ファイルが選ばれていません") +
+    (bad.length ? `（読めないファイル: ${bad.join(", ")}）` : "");
+  if (pw) passInput.focus();
+});
+
+// ---------------------------------------------------------------- 2. 暗号文を入れる
+
+function renderFileList() {
+  fileList.replaceChildren(
+    ...sealedFiles.map((f) => {
+      const li = document.createElement("li");
+      li.textContent = `添付ファイル ${f.name}（${f.data.length.toLocaleString()} バイト）`;
+      return li;
+    }),
+  );
+}
+
+async function addFiles(files: File[]) {
+  for (const f of files) {
+    const data = new Uint8Array(await f.arrayBuffer());
+    if (isSealedFile(data)) sealedFiles.push({ name: f.name, data });
+    else tokensInput.value += (tokensInput.value ? "\n" : "") + new TextDecoder().decode(data);
+  }
+  renderFileList();
+}
+
+fileInput.addEventListener("change", async () => {
+  await addFiles(Array.from(fileInput.files ?? []));
+  fileInput.value = "";
+});
+
+drop.addEventListener("dragover", (e) => {
+  if (!e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault();
+  drop.classList.add("over");
+});
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", async (e) => {
+  drop.classList.remove("over");
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length === 0) return;
+  e.preventDefault();
+  await addFiles(files);
+});
+
+// ---------------------------------------------------------------- 3. 開く
+
 runBtn.addEventListener("click", async () => {
   results.replaceChildren();
   releaseUrls();
+  forgetForPasskey();
   table.hidden = true;
-  const keyFiles = Array.from(keyInput.files ?? []);
-  if (keyFiles.length === 0) return say("秘密鍵ファイルを選んでください", "error");
+  if (keyFiles.length === 0) return say("1 で秘密鍵ファイルを選んでください", "error");
   const tokens = findTokens(tokensInput.value);
   if (tokens.length === 0 && sealedFiles.length === 0) {
-    return say("暗号文（sf1./sf2. で始まる文字列）も、暗号化されたファイルもありません", "error");
+    return say("2 に暗号文（sf2. で始まる文字列）か、暗号化されたファイルを入れてください", "error");
+  }
+  if (keyFiles.some((k) => !k.passkey) && !passInput.value) {
+    passInput.focus();
+    return say("パスフレーズを入れてください", "error");
   }
   runBtn.disabled = true;
   say("鍵を開いています…（鍵1つにつき数秒かかります）");
   const ring: PrivateKeyEntry[] = [];
   const keyErrors: string[] = [];
-  for (const f of keyFiles) {
+  // 同じパスキーで守った鍵が複数あっても、本人確認は1回で済ませる
+  const prfCache = new Map<string, Uint8Array>();
+  for (const k of keyFiles) {
     try {
-      const file = JSON.parse(await f.text());
-      if (isPasskeyKeyFile(file)) {
-        // パスキーで守った鍵: 本人確認（指紋・顔・PIN）をして PRF の出力を得る
-        say(`パスキーで本人確認してください（${f.name}）`);
-        const prf = await evaluatePasskey(await passkeyRequestOf(file));
-        ring.push(await unlockWithPasskey(file, prf));
-        prf.fill(0);
+      if (k.passkey) {
+        const req = await passkeyRequestOf(k.file);
+        const cacheKey = `${toHex(req.credentialId)}.${toHex(req.salt)}`;
+        let prf = prfCache.get(cacheKey);
+        if (!prf) {
+          say("パスキーで本人確認してください（指紋・顔・PIN）");
+          prf = await evaluatePasskey(req);
+          prfCache.set(cacheKey, prf);
+        }
+        ring.push(await unlockWithPasskey(k.file, prf));
       } else {
-        ring.push(await unlockPrivateKey(file, passInput.value));
+        const unlocked = await unlockPrivateKey(k.file, passInput.value);
+        ring.push(unlocked);
+        forPasskey.push({ kid: unlocked.kid, privateKey: unlocked.privateKey.slice(), publicKey: (k.file as { publicKey: string }).publicKey });
       }
     } catch (e) {
-      keyErrors.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+      keyErrors.push(`${k.name}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  prfCache.forEach((p) => p.fill(0));
   passInput.value = "";
   if (ring.length === 0) {
     runBtn.disabled = false;
+    forgetForPasskey();
     return say(keyErrors.join(" / "), "error");
   }
   const expect = { form: formInput.value.trim() || undefined };
@@ -143,14 +232,25 @@ runBtn.addEventListener("click", async () => {
   const total = tokens.length + sealedFiles.length;
   const keyNote = keyErrors.length ? `（開けなかった鍵: ${keyErrors.join(" / ")}）` : "";
   say(
-    `${total} 件中 ${ok} 件を復号しました。結果はこの画面にだけ表示され、保存されません。${keyNote}`,
+    `${total} 件中 ${ok} 件を開きました。結果はこの画面にだけ表示され、保存されません。${keyNote}`,
     ok === total && !keyErrors.length ? "info" : "error",
   );
+
+  // パスフレーズで開けた鍵があり、パスキーが使える画面なら、次からパスキーで開けるよう案内する
+  if (forPasskey.length > 0 && !passkeyUnavailableReason()) {
+    pkSay("");
+    pkCreate.hidden = false;
+    offer.hidden = false;
+    forPasskeyTimer = window.setTimeout(forgetForPasskey, 5 * 60_000);
+  } else {
+    forgetForPasskey();
+  }
 });
 
 clearBtn.addEventListener("click", () => {
   results.replaceChildren();
   releaseUrls();
+  forgetForPasskey();
   table.hidden = true;
   tokensInput.value = "";
   passInput.value = "";
@@ -159,64 +259,54 @@ clearBtn.addEventListener("click", () => {
   say("消去しました");
 });
 
-// ---------------------------------------------------------------- パスキーで守った鍵ファイルを作る
-
-const pkKey = $<HTMLInputElement>("pk-key");
-const pkPass = $<HTMLInputElement>("pk-pass");
-const pkLabel = $<HTMLInputElement>("pk-label");
-const pkCreate = $<HTMLButtonElement>("pk-create");
-const pkStatus = $<HTMLElement>("pk-status");
-
-function pkSay(msg: string | Node, kind: "info" | "error" = "info") {
-  pkStatus.replaceChildren(msg);
-  pkStatus.dataset.kind = kind;
-}
-
-const unavailable = passkeyUnavailableReason();
-if (unavailable) {
-  pkCreate.disabled = true;
-  pkSay(unavailable, "error");
-}
+// ---------------------------------------------------------------- パスキーの登録（3 のあとの案内）
 
 pkCreate.addEventListener("click", async () => {
-  const f = pkKey.files?.[0];
-  if (!f) return pkSay("元の秘密鍵ファイルを選んでください", "error");
+  if (forPasskey.length === 0) return;
   pkCreate.disabled = true;
-  let privateKey: Uint8Array | undefined;
   try {
-    pkSay("鍵を開いています…");
-    const file = JSON.parse(await f.text());
-    if (isPasskeyKeyFile(file)) throw new Error("パスフレーズで守った鍵ファイルを選んでください");
-    const unlocked = await unlockPrivateKey(file, pkPass.value);
-    privateKey = unlocked.privateKey;
-    pkPass.value = "";
     pkSay("パスキーを登録してください（端末の案内に従って、指紋・顔・PIN で確認します）");
-    const label = pkLabel.value.trim();
-    const reg = await registerPasskey({ kid: unlocked.kid, label });
-    const out = await protectWithPasskey(privateKey, file.publicKey, reg.prf, { ...reg, label: label || undefined });
+    const reg = await registerPasskey({ kid: forPasskey[0]!.kid, label: "" });
+    // 1つのパスキーで、開けた鍵のすべてを守る（鍵ごとに kid を混ぜて別の鍵を導く）
+    const outs = [];
+    for (const k of forPasskey) outs.push(await protectWithPasskey(k.privateKey, k.publicKey, reg.prf, reg));
+    // 作った鍵ファイルが本当に開けるかを確かめる（登録時の値しか無ければ、もう一度本人確認を求める）
+    let prf = reg.prf;
+    if (!reg.checked) {
+      pkSay("作った鍵ファイルを開けるか確かめます。もう一度本人確認してください");
+      prf = await evaluatePasskey(reg);
+    }
+    for (const [i, out] of outs.entries()) {
+      const back = await unlockWithPasskey(out, prf);
+      const orig = forPasskey[i]!.privateKey;
+      const same = back.privateKey.length === orig.length && back.privateKey.every((b, j) => b === orig[j]);
+      back.privateKey.fill(0);
+      if (!same) throw new Error("作った鍵ファイルを開けませんでした");
+    }
     reg.prf.fill(0);
-    // 作ったファイルが本当に開けるかを、その場で確かめる（もう一度本人確認を求める）
-    pkSay("作った鍵ファイルを開けるか確かめます。もう一度本人確認してください");
-    const check = await evaluatePasskey(await passkeyRequestOf(out));
-    const back = await unlockWithPasskey(out, check);
-    check.fill(0);
-    const same = back.privateKey.length === privateKey.length && back.privateKey.every((b, i) => b === privateKey![i]);
-    back.privateKey.fill(0);
-    if (!same) throw new Error("作った鍵ファイルを開けませんでした");
+    prf.fill(0);
 
-    const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2) + "\n"], { type: "application/json" }));
-    objectUrls.push(url);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `sealform-private-key-${unlocked.kid}-passkey.json`;
-    a.textContent = `${a.download} を保存`;
     const span = document.createElement("span");
-    span.append("パスキーで守った鍵ファイルができました: ", a, "。元のパスフレーズの鍵ファイル（または紙の復旧コード）は、予備として安全な場所に残してください。");
+    span.append("登録しました。次の鍵ファイルを保存して、次からはこちらを選んでください（パスフレーズは不要です）: ");
+    outs.forEach((out, i) => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2) + "\n"], { type: "application/json" }));
+      objectUrls.push(url);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sealform-private-key-${out.kid}-passkey.json`;
+      a.textContent = `${a.download} を保存`;
+      if (i) span.append(" ・ ");
+      span.append(a);
+    });
+    span.append("。元の鍵ファイル（または紙の復旧コード）は、パスキーを失くしたときの予備として残してください。");
     pkSay(span);
+    pkCreate.hidden = true;
+    forPasskey.forEach((k) => k.privateKey.fill(0));
+    forPasskey = [];
+    clearTimeout(forPasskeyTimer);
   } catch (e) {
     pkSay(e instanceof Error ? e.message : String(e), "error");
   } finally {
-    privateKey?.fill(0);
-    pkCreate.disabled = !!unavailable;
+    pkCreate.disabled = false;
   }
 });
