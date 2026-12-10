@@ -1,4 +1,6 @@
-import { readFile, writeFile, access, mkdir } from "node:fs/promises";
+import { readFile, writeFile, access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,11 +49,13 @@ const HELP = `sealform ${__SEALFORM_VERSION__} — Web フォームをブラウ�
   sealform recovery import [--out <dir>]
       復旧コードから秘密鍵ファイルを作り直す（新しいパスフレーズを決める）
 
-  sealform check <url> [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...] [--bundle]
+  sealform check <url> [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...] [--bundle] [--provenance]
                       [--script-hash <sha384-...>] [--json]
       公開中のページを外から点検する（JS・公開鍵の差し替え、送信ボタンの保護など）
       --form-action と --sealed-field で、守られているべきフォームと項目を登録できる
       --bundle は、一括暗号化（data-sealform-bundle）が外されていないかも確かめる
+      --provenance は、配信中の JS の出所の証明（Sigstore）を GitHub CLI で確かめる
+        （フォークを使うなら --provenance-repo <owner/repo>）
       問題があれば終了コード 1。定期実行して改ざんを検知する用途を想定
       ※ 点検に通っても、そのページで実際に暗号化されることまでは保証しない
 
@@ -331,6 +335,43 @@ async function bundledScriptHashes(): Promise<string[]> {
   }
 }
 
+/** 公式の配布元。Release ワークフローが Sigstore で署名している。 */
+const OFFICIAL_REPO = "yotatameguchi-boop/sealform";
+
+/**
+ * gh attestation verify で、配信中の JS が「公式リポジトリの Release ワークフローがビルドしたもの」かを確かめる。
+ * 検証そのものは GitHub CLI（Sigstore の公式の検証実装）に任せ、自前で署名の検証は書かない。
+ */
+function ghProvenance(repo: string) {
+  return async (script: Uint8Array): Promise<{ ok: boolean; message: string }> => {
+    const dir = await mkdtemp(join(tmpdir(), "sealform-check-"));
+    const file = join(dir, "sealform.js");
+    try {
+      await writeFile(file, script);
+      const r = spawnSync("gh", [
+        "attestation", "verify", file, "--repo", repo,
+        "--signer-workflow", `${repo}/.github/workflows/release.yml`, "--format", "json",
+      ], { encoding: "utf8", timeout: 60_000 });
+      if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { ok: false, message: "出所の証明を確かめるには GitHub CLI（gh）が必要です" };
+      }
+      if (r.status !== 0) {
+        const last = (r.stderr || r.stdout || "").trim().split("\n").filter(Boolean).at(-1) ?? `終了コード ${r.status}`;
+        const why = /HTTP 404/.test(last) ? "証明が見つかりません。公式の配布物ではないか、署名を始める前（v0.4.0 以前）の版です" : last;
+        return { ok: false, message: `配信中の JS に、${repo} の Release ワークフローによる出所の証明がありません（${why}）` };
+      }
+      let ref = "";
+      try {
+        const v = JSON.parse(r.stdout)[0]?.verificationResult?.signature?.certificate;
+        ref = v?.sourceRepositoryRef ? `（${String(v.sourceRepositoryRef).replace("refs/tags/", "")}）` : "";
+      } catch {}
+      return { ok: true, message: `配信中の JS は ${repo} の Release ワークフローがビルドしたものです${ref}（Sigstore で確認）` };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+}
+
 async function cmdCheck(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
@@ -340,6 +381,8 @@ async function cmdCheck(args: string[]) {
       "form-action": { type: "string", multiple: true },
       "sealed-field": { type: "string", multiple: true },
       bundle: { type: "boolean" },
+      provenance: { type: "boolean" },
+      "provenance-repo": { type: "string" },
       "script-hash": { type: "string", multiple: true },
       json: { type: "boolean" },
     },
@@ -352,6 +395,7 @@ async function cmdCheck(args: string[]) {
     formActions: values["form-action"],
     sealedFields: values["sealed-field"],
     requireBundle: values.bundle,
+    verifyProvenance: values.provenance ? ghProvenance(values["provenance-repo"] ?? OFFICIAL_REPO) : undefined,
   });
   const worst = worstLevel(findings);
   if (values.json) console.log(JSON.stringify({ url, result: worst, findings, note: CHECK_SCOPE_NOTE }, null, 2));

@@ -109,6 +109,8 @@ npx sealform check https://example.org/contact --fingerprint "SHA256:... SHA256:
 
 Add `--form-action /contact --sealed-field message` to also require that this form and field are protected. HTML is parsed the way browsers do, so markup hidden in comments or `<template>` is ignored.
 
+Add `--provenance` to verify that the served sealform.js carries a **build provenance attestation** (Sigstore): it was built by this repository's Release workflow from a public commit (releases from v0.5.0). Verification is done by the GitHub CLI (`gh`). Use `--provenance-repo <owner/repo>` if you serve a fork, and `--bundle` to require bundle mode. To verify a downloaded file: `gh attestation verify sealform.js --repo yotatameguchi-boop/sealform --signer-workflow yotatameguchi-boop/sealform/.github/workflows/release.yml`.
+
 Exits with status 1 on problems. See the [GitHub Actions example](examples/github-actions/sealform-check.yml) for running it hourly.
 
 **Passing the check does not prove that the page actually encrypts.** It inspects the served HTML, public keys and sealform.js, not what other scripts on the page do or what a browser actually sends.

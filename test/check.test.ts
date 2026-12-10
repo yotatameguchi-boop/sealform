@@ -169,4 +169,18 @@ describe("sealform check", () => {
     expect(levels(await run(form("data-sealform-bundle")), "bundle")).toEqual(["pass"]);
     expect(levels(await run(form("")), "bundle")).toEqual(["fail"]);
   });
+
+  it("出所の証明を確かめる関数を渡すと、配信中の JS ごとに結果を報告する", async () => {
+    const kp = await generateKeyPair();
+    const html = `<script src="/sealform.js" integrity="${JS_HASH}"></script>
+<form method="post" action="/contact" data-sealform-key="/.well-known/sealform-key.json"><textarea name="body"></textarea><button disabled data-sealform-submit>送信</button></form>`;
+    const seen: string[] = [];
+    const run = (ok: boolean) => checkSite("https://example.org/", {
+      fetch: site(kp, { html }), fingerprints: [kp.publicDoc.fingerprint], knownScriptHashes: [JS_HASH],
+      verifyProvenance: async (bytes) => { seen.push(new TextDecoder().decode(bytes)); return { ok, message: ok ? "証明あり" : "証明なし" }; },
+    });
+    expect(levels(await run(true), "provenance")).toEqual(["pass"]);
+    expect(levels(await run(false), "provenance")).toEqual(["fail"]);
+    expect(seen[0]).toBe(JS); // 実際に配信されている中身で確かめる
+  });
 });

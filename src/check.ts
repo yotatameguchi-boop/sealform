@@ -35,6 +35,11 @@ export interface CheckOptions {
   sealedFields?: string[];
   /** すべての sealform フォームが一括暗号化（data-sealform-bundle）であることを求める。外されたら空欄の有無などが漏れる。 */
   requireBundle?: boolean;
+  /**
+   * 配信中の sealform.js の出所の証明（Sigstore）を確かめる関数。CLI では gh attestation verify を使う。
+   * 渡すと、JS ごとに結果を "provenance" として報告する。
+   */
+  verifyProvenance?: (script: Uint8Array, url: string) => Promise<{ ok: boolean; message: string }>;
   fetch?: typeof fetch;
   now?: Date;
 }
@@ -286,6 +291,15 @@ export async function checkSite(pageUrl: string, opts: CheckOptions = {}): Promi
     if (known.length === 0) add("script", "warn", "公式配布物のハッシュが分からないため、JS の改ざんは確認していません");
     else if (known.includes(actual)) add("script", "pass", "配信中の JS は公式の配布物と同一です");
     else add("script", "fail", `配信中の JS が公式の配布物と一致しません（改ざんの可能性）: ${actual}`);
+
+    if (opts.verifyProvenance) {
+      try {
+        const r = await opts.verifyProvenance(new Uint8Array(body), src.href);
+        add("provenance", r.ok ? "pass" : "fail", r.message);
+      } catch (e) {
+        add("provenance", "fail", `出所の証明を確かめられません（${e instanceof Error ? e.message : e}）`);
+      }
+    }
   }
 
   const others = scriptEls.length - scripts.length;

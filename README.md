@@ -167,6 +167,14 @@ npx sealform check https://example.org/contact --fingerprint "SHA256:..." \
 `--form-action` と `--sealed-field` を付けると、そのフォームと項目が sealform で守られていることも確かめます（フォームごと平文のものに差し替えられた・`data-seal` が外された、に気づけます）。
 HTML はブラウザと同じ規則で解釈するので、コメントや `<template>` の中に残した「正しい HTML」には騙されません。
 
+`--provenance` を付けると、配信中の sealform.js に**出所の証明**（Sigstore 署名）があるかも確かめます。「公式リポジトリの Release ワークフローが、公開されたコミットからビルドしたもの」であることを、GitHub CLI（`gh`）で検証します（v0.5.0 以降の配布物）。ハッシュの照合だけでは「同梱の hashes.json が正しいこと」に頼りますが、署名は GitHub と Sigstore の公開記録で確かめられます。フォークを配信しているなら `--provenance-repo <owner/repo>` を指定します。一括暗号化のフォームなら `--bundle` も付けると、それが外されていないかも確かめます。
+
+配布物を手元で確かめるときは、次のとおりです。
+
+```bash
+gh attestation verify sealform.js --repo yotatameguchi-boop/sealform --signer-workflow yotatameguchi-boop/sealform/.github/workflows/release.yml
+```
+
 ```
 ✓ CSP で読み込めるスクリプトが制限されています
 ✓ method は POST です
@@ -174,6 +182,7 @@ HTML はブラウザと同じ規則で解釈するので、コメントや `<tem
 ✓ 暗号化に使われる鍵 2 個は、すべて登録したものです
 ✓ integrity（SRI）と配信中の JS が一致します
 ✓ 配信中の JS は公式の配布物と同一です
+✓ 配信中の JS は yotatameguchi-boop/sealform の Release ワークフローがビルドしたものです（Sigstore で確認）
 ```
 
 問題があれば終了コード 1 を返します。[GitHub Actions で1時間ごとに実行する例](examples/github-actions/sealform-check.yml)があります。

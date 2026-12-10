@@ -6,6 +6,9 @@ on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+permissions:
+  contents: read
+  attestations: read  # 配信中の JS の出所の証明（--provenance）を読む
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -14,8 +17,12 @@ jobs:
         with:
           node-version: 22
       - name: 点検
+        env:
+          GH_TOKEN: ${{ github.token }}  # --provenance が GitHub CLI（ランナーに入っている）で使う
         run: |
-          npx --yes github:yotatameguchi-boop/sealform#v0.4.0 check "https://example.org/contact" \
+          npx --yes github:yotatameguchi-boop/sealform#v0.5.0 check "https://example.org/contact" \
             --form-action /contact --sealed-field message \
-            --fingerprint "SHA256:ここに keygen で表示された指紋"
+            --fingerprint "SHA256:ここに keygen で表示された指紋" \
+            --provenance
+          # 一括暗号化（data-sealform-bundle）のフォームなら --bundle も付ける
       # 失敗するとジョブが赤くなり、GitHub から通知が届く

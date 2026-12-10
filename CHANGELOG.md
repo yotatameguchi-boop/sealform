@@ -10,6 +10,11 @@
 - `sealform check --bundle` で、一括暗号化が外されていないかも確かめられる
 - Node の受け取り例に `/bundle` を追加し、実ブラウザテストで確かめる
 
+### 配布物の出所の証明
+- Release ワークフローで、配布物（SHA256SUMS に載るすべて）に Sigstore の出所の証明（SLSA provenance）を付ける（`actions/attest-build-provenance`、SHA で固定）
+- `sealform check --provenance` で、配信中の sealform.js が公式リポジトリの Release ワークフローでビルドされたものかを GitHub CLI で確かめる（フォークは `--provenance-repo`）
+- GitHub Actions の点検の例を `--provenance` 付きにした
+
 ## 0.4.0（2026-10-14）
 
 外部レビュー（v0.3.0 対象）の指摘への対応。平文が送られうる経路を閉じた。
