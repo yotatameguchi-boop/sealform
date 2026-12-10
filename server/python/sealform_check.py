@@ -2,7 +2,7 @@
 
 ブラウザから届いた値が sealform の暗号文の形をしているかを確かめる。復号はしない
 （サーバーは秘密鍵を持たない）。平文が混ざって届いたときに保存を拒否するために使う。
-判定は Node 版の isSealed / isSealedFile と同じ（test-vectors/validator.json で確認）。
+判定は Node 版の isSealed / isSealedFile / isSealedForm と同じ（test-vectors/validator.json で確認）。
 
 注意: 確かめられるのは「形」だけで、暗号文が本物か（改ざんされていないか）は
 秘密鍵で復号するときに初めて分かる。
@@ -12,7 +12,7 @@ import binascii
 import json
 import re
 
-__all__ = ["is_sealed", "is_sealed_file"]
+__all__ = ["is_sealed", "is_sealed_file", "is_sealed_form"]
 
 _SF1 = re.compile(r"sf1\.([0-9a-f]{16})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)")
 _SF2 = re.compile(r"sf2\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)")
@@ -23,6 +23,7 @@ _MAX_RECIPIENTS = 10
 _MAX_HEAD = 64 * 1024
 _TEXT_PAD = 64
 _FILE_PAD = 4096
+_FORM_PAD = 256
 
 
 def _b64url(s: str) -> bytes:
@@ -68,6 +69,24 @@ def is_sealed(value) -> bool:
     except (ValueError, binascii.Error, UnicodeDecodeError):
         return False
     return False
+
+
+def is_sealed_form(value) -> bool:
+    """一括暗号化（data-sealform-bundle）で届いた値が、フォーム一式の暗号文の形をしているか。
+
+    一括暗号化では各欄の中身が分からないため、サーバー側で必須チェックはできない（ブラウザで確かめる）。
+    """
+    if not isinstance(value, str):
+        return False
+    try:
+        m = _SF2.fullmatch(value)
+        if not m:
+            return False
+        meta = _meta(m.group(1), 2)
+        return (meta is not None and meta.get("k") == "form" and _recipients_ok(m.group(2))
+                and _body_ok(len(_b64url(m.group(3))), _FORM_PAD))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return False
 
 
 def is_sealed_file(data: bytes) -> bool:

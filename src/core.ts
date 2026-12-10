@@ -14,6 +14,10 @@ const INFO_V1 = utf8("sealform/v1");
 const INFO_V2 = utf8("sealform/v2");
 const TEXT_PAD = 64;
 const FILE_PAD = 4096;
+/** フォーム一式（一括暗号化）の丸めの単位。各欄の長さや空欄の有無が全体の長さから分かりにくいよう、文字列より大きくする。 */
+const FORM_PAD = 256;
+/** フォーム一式に含められる欄の数の上限。 */
+export const MAX_FORM_FIELDS = 200;
 const FILE_MAGIC = utf8("sf2f");
 const KID_BYTES = 8;
 const ENC_BYTES = 1120;
@@ -215,7 +219,7 @@ export interface SealContext {
   field: string;
 }
 
-type Kind = "text" | "file";
+type Kind = "text" | "file" | "form";
 
 interface Meta {
   v: 1 | 2;
@@ -306,6 +310,39 @@ export async function seal(
   return `${head}.${b64url(body)}`;
 }
 
+/** フォーム一式。[項目名, 値の一覧] を画面の順に並べる。空欄・未選択は値の一覧を空にして含める。 */
+export type FormFields = [string, string[]][];
+
+function checkFields(fields: unknown): asserts fields is FormFields {
+  const ok =
+    Array.isArray(fields) &&
+    fields.length <= MAX_FORM_FIELDS &&
+    fields.every(
+      (f) => Array.isArray(f) && f.length === 2 && typeof f[0] === "string" && f[0] !== "" &&
+        Array.isArray(f[1]) && f[1].every((v: unknown) => typeof v === "string"),
+    ) &&
+    new Set(fields.map((f) => f[0])).size === fields.length;
+  if (!ok) throw new SealformError("bad-token", "フォーム一式の中身が正しくありません");
+}
+
+/**
+ * フォームの全項目を1つの暗号文にまとめる（一括暗号化）。空欄も含めて暗号化するので、
+ * どの欄が空だったか・各欄の長さは、暗号文の外からは分からない（全体の長さは 256 バイト単位で分かる）。
+ * ctx.field には送信するときの項目名（既定は "sealform"）を入れる。
+ */
+export async function sealForm(
+  keys: LoadedPublicKey | LoadedPublicKey[],
+  fields: FormFields,
+  ctx: SealContext,
+  opts: { now?: Date } = {},
+): Promise<string> {
+  checkFields(fields);
+  const meta: Meta = { v: 2, f: ctx.form, n: ctx.field, t: unixNow(opts.now), k: "form" };
+  const plain = utf8(JSON.stringify({ fields }));
+  const { head, body } = await sealCore(asArray(keys, opts.now), pad(plain, FORM_PAD), meta);
+  return `${head}.${b64url(body)}`;
+}
+
 export interface FileInfo {
   name: string;
   type: string;
@@ -384,6 +421,17 @@ export function isSealed(value: unknown): value is string {
   }
 }
 
+/** フォーム一式の暗号文（一括暗号化）の形をしているかを確かめる。復号はしない。 */
+export function isSealedForm(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const p = parseToken(value, false);
+    return p.version === "sf2" && p.kind === "form" && bodyLengthOk(p.body.length, FORM_PAD);
+  } catch {
+    return false;
+  }
+}
+
 /** 受け取ったファイルが sealform で暗号化されたものの形をしているかを確かめる。復号はしない。 */
 export function isSealedFile(data: Uint8Array): boolean {
   try {
@@ -409,7 +457,7 @@ function parseMeta(part: string): Meta {
 
 function parseHead(metaPart: string, rcptPart: string) {
   const meta = parseMeta(metaPart);
-  if (meta.v !== 2 || (meta.k !== "text" && meta.k !== "file")) {
+  if (meta.v !== 2 || (meta.k !== "text" && meta.k !== "file" && meta.k !== "form")) {
     throw new SealformError("bad-token", "暗号文の見出し部分が壊れています");
   }
   const rcpt = fromB64url(rcptPart);
@@ -561,10 +609,43 @@ export interface Opened extends ParsedToken {
  */
 export async function open(keyring: Keyring, token: string, expect: Partial<SealContext> = {}): Promise<Opened> {
   const p = parseToken(token);
-  if (p.kind !== "text") throw new SealformError("wrong-kind", "ファイルの暗号文です");
+  if (p.kind !== "text") {
+    throw new SealformError("wrong-kind", p.kind === "form" ? "フォーム一式の暗号文です（openForm を使ってください）" : "ファイルの暗号文です");
+  }
   const pt = await openCore(keyring, p);
   checkExpect(p, expect);
   return { ...inspect(token), plaintext: fromUtf8(pt) };
+}
+
+export interface OpenedForm extends ParsedToken {
+  fields: FormFields;
+}
+
+/** フォーム一式の暗号文（一括暗号化）を復号する。 */
+export async function openForm(keyring: Keyring, token: string, expect: Partial<SealContext> = {}): Promise<OpenedForm> {
+  const p = parseToken(token);
+  if (p.kind !== "form") throw new SealformError("wrong-kind", "フォーム一式の暗号文ではありません");
+  const pt = await openCore(keyring, p);
+  checkExpect(p, expect);
+  let fields: unknown;
+  try {
+    fields = (JSON.parse(fromUtf8(pt)) as { fields?: unknown }).fields;
+  } catch {
+    throw new SealformError("bad-token", "フォーム一式の中身が正しくありません");
+  }
+  checkFields(fields);
+  return { ...inspect(token), fields };
+}
+
+/** 文字列でもフォーム一式でも開き、[項目名, 値] の一覧で返す（CLI や復号ツールの表示用）。 */
+export async function openAny(
+  keyring: Keyring,
+  token: string,
+  expect: Partial<SealContext> = {},
+): Promise<ParsedToken & { fields: FormFields }> {
+  if (inspect(token).kind === "form") return openForm(keyring, token, expect);
+  const r = await open(keyring, token, expect);
+  return { ...inspect(token), fields: [[r.field, [r.plaintext]]] };
 }
 
 export interface OpenedFile extends ParsedToken, FileInfo {

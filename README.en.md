@@ -78,6 +78,7 @@ When the form is submitted:
 - **Empty fields are sent empty, not encrypted**, so server-side "required" checks keep working. The server can therefore tell which fields were empty.
 - If the form's fields, values or files change while encryption is running, nothing is sent.
 - Key expiry is re-checked at send time; expired keys are re-fetched, and if no valid key is available nothing is sent.
+- **Bundle mode** (`<form data-sealform-bundle>`): every non-file field, empty ones included, is sealed into **one ciphertext** and sent as a single `sealform` field (rename it with `data-sealform-bundle="payload"`). The server can no longer tell which fields were empty or how long each was (only the total, in 256-byte steps), but it also cannot enforce "required" itself; the browser checks it. Validate with `isSealedForm()`. Files are still sealed one by one. Not supported for WordPress / Contact Form 7.
 - Pages with `<html lang="en">` (or `data-sealform-lang="en"`) show English messages.
 - With React and similar, add `data-sealform-manual` and call `sealform.attach(form)` after rendering ([Next.js example](examples/nextjs/app/sealed-form.tsx)).
 
@@ -85,7 +86,7 @@ When the form is submitted:
 
 ### 3. On the server
 
-Store what you receive. Use `isSealed()` / `isSealedFile()` to reject plaintext that should not be there. They only check the **shape** (header, kind, recipient list and body lengths); whether a ciphertext is genuine is only known when it is decrypted with a private key. Accept empty values for optional fields. The same checks exist for PHP (`server/php/sealform.php`) and Python (`server/python/sealform_check.py`). Working examples are in [examples/](examples/README.md).
+Store what you receive. Use `isSealed()` / `isSealedFile()` to reject plaintext that should not be there. They only check the **shape** (header, kind, recipient list and body lengths); whether a ciphertext is genuine is only known when it is decrypted with a private key. Accept empty values for optional fields. For bundle-mode forms, check `isSealedForm(form.get("sealform"))` once instead. The same checks exist for PHP (`server/php/sealform.php`) and Python (`server/python/sealform_check.py`). Working examples are in [examples/](examples/README.md).
 
 ```js
 import { isSealed, isSealedFile } from "sealform";
@@ -143,7 +144,7 @@ A recovery code **is** the private key, without a passphrase. Store the paper so
 - Compromise of a recipient's device or private key
 - **Replay**: the same ciphertext can be submitted again to the same form and field. Deduplicate on the server (e.g. store a hash of each ciphertext) if that matters
 - **Other scripts on the same page** can read input before it is encrypted. Restrict them with CSP
-- Metadata: that something was sent, when, its approximate size, which key IDs it was addressed to, and which fields were empty
+- Metadata: that something was sent, when, its approximate size, which key IDs it was addressed to, and which fields were empty (hidden in bundle mode)
 - Validating the content (e.g. that an email address is well-formed): the server never sees it
 
 ## Development

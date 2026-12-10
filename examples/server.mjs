@@ -5,7 +5,7 @@ import { readFile, appendFile, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { join } from "node:path";
-import { isSealed, isSealedFile } from "../dist/index.js";
+import { isSealed, isSealedFile, isSealedForm } from "../dist/index.js";
 import { prepareDemo, formHtml, dist, data, keySetPath } from "./shared/demo.mjs";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -26,6 +26,12 @@ createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/") {
       return send(res, 200, "text/html; charset=utf-8", await formHtml(demo, "sealform デモ・Node"));
     }
+    if (req.method === "GET" && url.pathname === "/bundle") {
+      // 一括暗号化の例: 空欄も含めて全項目を1つの暗号文にまとめ、name="sealform" だけを送る
+      const html = (await formHtml(demo, "sealform デモ・一括暗号化"))
+        .replace('action="/contact"', 'action="/contact-bundle" data-sealform-bundle');
+      return send(res, 200, "text/html; charset=utf-8", html);
+    }
     if (req.method === "GET" && url.pathname === "/sealform.js") {
       return send(res, 200, "text/javascript; charset=utf-8", await readFile(join(dist, "sealform.js")));
     }
@@ -37,18 +43,23 @@ createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/.well-known/sealform-key.json") {
       return send(res, 200, "application/json", await readFile(keyPath));
     }
-    if (req.method === "POST" && url.pathname === "/contact") {
+    if (req.method === "POST" && (url.pathname === "/contact" || url.pathname === "/contact-bundle")) {
+      const bundle = url.pathname === "/contact-bundle";
       if (Number(req.headers["content-length"] ?? 0) > 60 * 1024 * 1024) {
         return send(res, 413, "text/plain; charset=utf-8", "大きすぎます");
       }
       const form = await new Request("http://localhost/contact", {
         method: "POST", headers: req.headers, body: Readable.toWeb(req), duplex: "half",
       }).formData();
-      const name = form.get("name") ?? "";
-      const message = form.get("message") ?? "";
+      // 一括暗号化では sealform の1項目だけが届く（どの欄が空かも暗号文の中）。CSV では message の列に入れる
+      const name = bundle ? "" : form.get("name") ?? "";
+      const message = (bundle ? form.get("sealform") : form.get("message")) ?? "";
       // 平文が混ざって届いたら保存しない（設定ミスや JS の差し替えへの保険）
       // 空欄は暗号化されずに空のまま届く。任意のお名前は空でもよいが、相談内容は必須
-      if ((name !== "" && !isSealed(name)) || !isSealed(message)) {
+      // 一括暗号化では、必須の確認はブラウザだけで行い、サーバーは形だけを確かめる
+      const extra = bundle && [...form.keys()].some((k) => k !== "sealform" && k !== "attachment");
+      const ok = bundle ? isSealedForm(message) && !extra : (name === "" || isSealed(name)) && isSealed(message);
+      if (!ok) {
         return send(res, 400, "text/plain; charset=utf-8", "暗号化されていない値が届いたため、受け付けませんでした");
       }
       const saved = [];

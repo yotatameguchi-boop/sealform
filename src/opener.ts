@@ -1,5 +1,5 @@
 // オフライン復号ツール（dist/sealform-opener.html に1ファイルとして埋め込まれる）
-import { findTokens, isSealedFile, open, openFile, safeFileName, type PrivateKeyEntry } from "./core.js";
+import { findTokens, isSealedFile, openAny, openFile, safeFileName, type PrivateKeyEntry } from "./core.js";
 import { unlockPrivateKey } from "./keyfile.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -92,10 +92,19 @@ runBtn.addEventListener("click", async () => {
   let ok = 0;
   for (const t of tokens) {
     try {
-      const r = await open(ring, t, expect);
-      const pre = document.createElement("pre");
-      pre.textContent = r.plaintext;
-      row([r.sealedAt.toLocaleString("ja-JP"), r.form, r.field, pre]);
+      const r = await openAny(ring, t, expect);
+      if (r.kind === "form") {
+        // 一括暗号化: 項目ごとに1行ずつ表示する
+        for (const [name, values] of r.fields) {
+          const pre = document.createElement("pre");
+          pre.textContent = values.length === 0 ? "（未選択）" : values.join("\n");
+          row([r.sealedAt.toLocaleString("ja-JP"), r.form, name, pre]);
+        }
+      } else {
+        const pre = document.createElement("pre");
+        pre.textContent = r.fields[0]![1][0]!;
+        row([r.sealedAt.toLocaleString("ja-JP"), r.form, r.field, pre]);
+      }
       ok++;
     } catch (e) {
       row(["—", "—", "—", `✗ ${e instanceof Error ? e.message : String(e)}`], "error");

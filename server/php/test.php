@@ -9,7 +9,10 @@ foreach ($v['text'] as $c) {
 foreach ($v['files'] as $i => $c) {
     if (sealform_is_sealed_file(base64_decode($c['base64'])) !== $c['sealed']) { $fail++; echo "NG file: {$c['note']}\n"; }
 }
+foreach ($v['forms'] as $c) {
+    if (sealform_is_sealed_form($c['value']) !== $c['sealed']) { $fail++; echo "NG form: {$c['note']}\n"; }
+}
 if (sealform_is_sealed(null) !== false) { $fail++; echo "NG null\n"; }
-$total = count($v['text']) + count($v['files']) + 1;
+$total = count($v['text']) + count($v['files']) + count($v['forms']) + 1;
 echo ($total - $fail) . "/$total OK\n";
 exit($fail ? 1 : 0);

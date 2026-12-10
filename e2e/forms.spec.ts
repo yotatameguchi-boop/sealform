@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { generateKeyPair, isSealed, isSealedFile, open, openFile } from "../dist/index.js";
+import { generateKeyPair, isSealed, isSealedFile, isSealedForm, open, openFile, openForm } from "../dist/index.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { containsText, DATA, demoKeyring, findTokensIn } from "./helpers";
@@ -143,4 +143,26 @@ test.describe("JavaScript が無効なとき", () => {
     await page.waitForTimeout(500);
     expect(posts).toHaveLength(0);
   });
+});
+
+test("一括暗号化では、空欄も含めて1つの暗号文だけが送られる", async ({ page }) => {
+  await page.goto("/bundle");
+  await expect(page.locator("form")).toHaveAttribute("data-sealform-state", "ready");
+  await page.fill("#message", MESSAGE); // お名前は空のまま
+  const mark = storageMark();
+  const [req] = await Promise.all([page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/contact-bundle")), page.click("button[type=submit]")]);
+  await expect(page).toHaveTitle("送信しました");
+  const sent = req.postDataBuffer();
+  if (sent) {
+    expect(containsText(sent, MESSAGE)).toBe(false);
+    // 項目名 name / message も送られない（どの欄が空かが分からない）
+    expect(containsText(sent, 'name="message"')).toBe(false);
+  }
+  const stored = storedSince(mark.size, mark.files);
+  expect(containsText(stored.csv, MESSAGE)).toBe(false);
+  const tokens = findTokensIn(stored.csv.toString("utf8"));
+  expect(tokens).toHaveLength(1);
+  expect(isSealedForm(tokens[0])).toBe(true);
+  const r = await openForm(await demoKeyring(), tokens[0]!, { form: "/contact-bundle", field: "sealform" });
+  expect(r.fields).toEqual([["name", [""]], ["message", [MESSAGE]]]);
 });

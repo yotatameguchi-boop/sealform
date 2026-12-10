@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attach } from "../src/browser.js";
-import { generateKeyPair, isSealed, isSealedFile, open, openFile, type KeyPair } from "../src/core.js";
+import { generateKeyPair, isSealed, isSealedFile, isSealedForm, open, openFile, openForm, type KeyPair } from "../src/core.js";
 
 let kp: KeyPair;
 let submitted: FormData[];
@@ -301,5 +301,37 @@ describe("フォームへの組み込み", () => {
     btn.disabled = false; // Contact Form 7 が同意チェックで戻すのと同じ
     await until(() => btn.disabled);
     expect(btn.disabled).toBe(true);
+  });
+
+  it("一括暗号化では、空欄も含めて1項目にまとめて送る（CSRF などの hidden はそのまま）", async () => {
+    const form = mount(FORM('method="post" data-sealform-bundle', '<input name="tel" value=""><input type="checkbox" name="agree" value="1">').replace(" data-seal>", ">"));
+    await until(() => form.dataset.sealformState === "ready");
+    form.requestSubmit(form.querySelector("button")!);
+    await until(() => submitted.length === 1);
+    const fd = submitted[0]!;
+    expect([...fd.keys()].sort()).toEqual(["action", "csrf", "sealform"]);
+    expect(fd.get("csrf")).toBe("tok123");
+    expect(isSealedForm(fd.get("sealform"))).toBe(true);
+    const r = await openForm({ kid: kp.publicDoc.kid, privateKey: kp.privateKey }, fd.get("sealform") as string, { form: "/contact", field: "sealform" });
+    expect(r.fields).toEqual([["name", ["山田"]], ["body", ["いじめの相談です"]], ["tel", [""]], ["agree", []]]);
+  });
+
+  it("一括暗号化の送信名は変えられ、同じ name の項目があれば設定の誤りとして送らない", async () => {
+    const ok = mount(FORM('method="post" data-sealform-bundle="payload"'));
+    await until(() => ok.dataset.sealformState === "ready");
+    ok.requestSubmit();
+    await until(() => submitted.length === 1);
+    expect(isSealedForm(submitted[0]!.get("payload"))).toBe(true);
+    const bad = mount(FORM('method="post" data-sealform-bundle="name"'));
+    expect(bad.dataset.sealformState).toBe("error");
+    expect(bad.dataset.sealformMessage).toContain("一括暗号化");
+  });
+
+  it("一括暗号化でも、必須の欄が空なら送らない", async () => {
+    const form = mount(FORM('method="post" novalidate data-sealform-bundle', '<input name="tel" required>').replace(" data-seal>", ">"));
+    await until(() => form.dataset.sealformState === "ready");
+    form.requestSubmit();
+    await until(() => form.dataset.sealformState === "error");
+    expect(submitted).toHaveLength(0);
   });
 });

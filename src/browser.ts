@@ -1,4 +1,4 @@
-import { isSealed, loadKeys, seal, sealFile, SealformError, type LoadedPublicKey } from "./core.js";
+import { isSealed, isSealedForm, loadKeys, seal, sealFile, sealForm, SealformError, type FormFields, type LoadedPublicKey } from "./core.js";
 
 /**
  * フォームへの組み込み。
@@ -33,6 +33,11 @@ import { isSealed, loadKeys, seal, sealFile, SealformError, type LoadedPublicKey
  *
  * 空欄は暗号化せず、空のまま送る（サーバー側の必須チェックを効かせるため）。
  * そのため「その欄が空だった」ことはサーバーに分かる。
+ *
+ * 一括暗号化（<form data-sealform-bundle>）にすると、添付ファイル以外の全項目を、空欄も含めて
+ * 1つの暗号文にまとめ、name="sealform"（data-sealform-bundle="名前" で変えられる）の1項目だけを送る。
+ * どの欄が空だったか・各欄の長さはサーバーに分からなくなる。代わりにサーバー側の必須チェックは効かない
+ * （必須はブラウザで確かめる。サーバーは isSealedForm() で形だけを確かめる）。
  */
 
 type Lang = "ja" | "en";
@@ -52,6 +57,7 @@ const MESSAGES = {
     cleared: "前回の入力内容は暗号化して送信済みのため、ここには表示できません。お手数ですが入力し直してください。",
     required: (label: string) => `「${label}」は必須です。入力してから送信してください。`,
     changed: "暗号化している間にフォームの内容が変わったため、送信を止めました。内容を確かめて、もう一度送信してください。",
+    bundleConflict: "一括暗号化の送信名と同じ name の項目があります（設定の誤り）",
   },
   en: {
     loading: "Preparing encryption…",
@@ -67,6 +73,7 @@ const MESSAGES = {
     cleared: "Your previous input was encrypted and cannot be shown here. Please enter it again.",
     required: (label: string) => `"${label}" is required. Please fill it in before sending.`,
     changed: "Sending was stopped because the form changed while it was being encrypted. Please check it and send again.",
+    bundleConflict: "A field has the same name as the bundle (configuration error)",
   },
 } as const;
 
@@ -146,8 +153,16 @@ export function fieldsToSeal(form: HTMLFormElement): Field[] {
 const isFileInput = (el: Field): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === "file";
 
 /** フォームの設定が sealform の前提を満たしているか。満たさなければ理由を返す。 */
-function configProblem(form: HTMLFormElement): "notPost" | "needMultipart" | "noCrypto" | undefined {
+/** 一括暗号化の送信名。一括暗号化でなければ undefined。 */
+export function bundleNameOf(form: HTMLFormElement): string | undefined {
+  if (!form.hasAttribute("data-sealform-bundle")) return undefined;
+  return form.getAttribute("data-sealform-bundle")?.trim() || "sealform";
+}
+
+function configProblem(form: HTMLFormElement): "notPost" | "needMultipart" | "noCrypto" | "bundleConflict" | undefined {
   if ((form.getAttribute("method") || "get").toLowerCase() !== "post") return "notPost";
+  const bundle = bundleNameOf(form);
+  if (bundle && Array.from(form.elements).some((el) => (el as HTMLInputElement).name === bundle)) return "bundleConflict";
   if (fieldsToSeal(form).some(isFileInput) && form.enctype !== "multipart/form-data") return "needMultipart";
   if (!globalThis.crypto?.subtle) return "noCrypto";
   return undefined;
@@ -247,7 +262,20 @@ async function prepareSealed(form: HTMLFormElement, keys: LoadedPublicKey[]): Pr
   const targets = fieldsToSeal(form);
   const texts: Field[] = [];
   const sealedTexts: [string, string][] = [];
-  for (const el of targets) {
+  const bundle = bundleNameOf(form);
+  if (bundle) {
+    // 空欄も含めて、添付ファイル以外の全項目を1つにまとめる（同じ name の項目は1つにまとめる）
+    const fields: FormFields = [];
+    for (const el of targets) {
+      if (isFileInput(el)) continue;
+      texts.push(el);
+      const row = fields.find((f) => f[0] === el.name);
+      if (row) row[1].push(...valuesOf(el));
+      else fields.push([el.name, valuesOf(el)]);
+    }
+    sealedTexts.push([bundle, await sealForm(keys, fields, { form: formId, field: bundle })]);
+  }
+  for (const el of bundle ? [] : targets) {
     if (isFileInput(el)) continue;
     const values = valuesOf(el).filter((v) => v !== "");
     if (values.length === 0) continue; // 空欄（未選択を含む）は暗号化しない
@@ -343,7 +371,7 @@ export function attach(form: HTMLFormElement): void {
   // そのまま送ると暗号文をさらに暗号化してしまうので、暗号文の入った欄は空にする
   let cleared = false;
   for (const el of Array.from(form.elements)) {
-    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.type !== "hidden" && isSealed(el.value)) {
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.type !== "hidden" && (isSealed(el.value) || isSealedForm(el.value))) {
       el.value = "";
       cleared = true;
     }

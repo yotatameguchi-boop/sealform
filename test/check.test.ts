@@ -160,4 +160,13 @@ describe("sealform check", () => {
     });
     expect(fs.filter((f) => f.id === "watched-field").map((f) => [f.level, f.message.includes("body")])).toEqual([["pass", false], ["fail", true]]);
   });
+
+  it("--bundle を付けると、一括暗号化が外されたことを検出する", async () => {
+    const kp = await generateKeyPair();
+    const form = (extra: string) => `<script src="/sealform.js" integrity="${JS_HASH}"></script>
+<form method="post" action="/contact" ${extra} data-sealform-key="/.well-known/sealform-key.json"><textarea name="body"></textarea><button disabled data-sealform-submit>送信</button></form>`;
+    const run = (html: string) => checkSite("https://example.org/", { fetch: site(kp, { html }), fingerprints: [kp.publicDoc.fingerprint], knownScriptHashes: [JS_HASH], requireBundle: true });
+    expect(levels(await run(form("data-sealform-bundle")), "bundle")).toEqual(["pass"]);
+    expect(levels(await run(form("")), "bundle")).toEqual(["fail"]);
+  });
 });

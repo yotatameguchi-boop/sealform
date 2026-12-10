@@ -4,7 +4,7 @@
  *
  * ブラウザから届いた値が sealform の暗号文の形をしているかを確かめる。復号はしない
  * （サーバーは秘密鍵を持たない）。平文が混ざって届いたときに保存を拒否するために使う。
- * 判定は Node 版の isSealed / isSealedFile と同じ（test-vectors/validator.json で確認）。
+ * 判定は Node 版の isSealed / isSealedFile / isSealedForm と同じ（test-vectors/validator.json で確認）。
  *
  * 注意: 確かめられるのは「形」だけで、暗号文が本物か（改ざんされていないか）は
  * 秘密鍵で復号するときに初めて分かる。
@@ -77,6 +77,24 @@ if (!function_exists('sealform_is_sealed')) {
                 && $ct !== false && sealform_body_ok(strlen($ct), 64, 0);
         }
         return false;
+    }
+
+    /**
+     * 一括暗号化（data-sealform-bundle）で届いた値が、フォーム一式の暗号文の形をしているか。
+     * 一括暗号化では各欄の中身が分からないため、サーバー側で必須チェックはできない（ブラウザで確かめる）。
+     */
+    function sealform_is_sealed_form($value): bool
+    {
+        if (!is_string($value)) {
+            return false;
+        }
+        if (preg_match('/\Asf2\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\z/', $value, $m) !== 1) {
+            return false;
+        }
+        $meta = sealform_meta($m[1], 2);
+        $body = sealform_b64url_decode($m[3]);
+        return $meta !== null && ($meta['k'] ?? null) === 'form' && sealform_recipients_ok($m[2])
+            && $body !== false && sealform_body_ok(strlen($body), 256);
     }
 
     /** ファイルの中身（バイト列）が、sealform で暗号化したファイル（sf2f）の形をしているか。 */

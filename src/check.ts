@@ -33,6 +33,8 @@ export interface CheckOptions {
   formActions?: string[];
   /** 暗号化されていなければならない項目名。監視するフォームのどれかで暗号化されていることを求める。 */
   sealedFields?: string[];
+  /** すべての sealform フォームが一括暗号化（data-sealform-bundle）であることを求める。外されたら空欄の有無などが漏れる。 */
+  requireBundle?: boolean;
   fetch?: typeof fetch;
   now?: Date;
 }
@@ -197,6 +199,10 @@ export async function checkSite(pageUrl: string, opts: CheckOptions = {}): Promi
     const marked = named.filter((c) => has(c, "data-seal"));
     const covered = marked.length > 0 ? marked : named.filter((c) => !SKIP_TYPES.has((attr(c, "type") ?? "").toLowerCase()));
     covered.forEach((c) => sealedNames.add(attr(c, "name")!));
+    const bundled = has(form, "data-sealform-bundle");
+    if (opts.requireBundle && !bundled) {
+      add("bundle", "fail", `${label}一括暗号化（data-sealform-bundle）が外されています。どの欄が空かなどがサーバーに分かります`);
+    } else if (bundled) add("bundle", "pass", `${label}一括暗号化です（空欄の有無も暗号文の中に入ります）`);
     if (marked.length === 0) add("fields", "pass", `${label}hidden 以外の全項目が暗号化されます`);
     else add("fields", "pass", `${label}暗号化される項目: ${marked.map((c) => attr(c, "name")).join(", ")}`);
 

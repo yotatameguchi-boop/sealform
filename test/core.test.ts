@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   findTokens, generateKeyPair, inspect, inspectFile, isSealed, isSealedFile, loadKeys, loadPublicKey,
-  MAX_RECIPIENTS, open, openFile, safeFileName, seal, sealFile, SealformError, type KeyPair,
+  MAX_FORM_FIELDS, MAX_RECIPIENTS, open, openAny, openFile, openForm, safeFileName, seal, sealFile, sealForm,
+  isSealedForm, SealformError, type KeyPair,
 } from "../src/core.js";
 import { b64url, fromB64url } from "../src/encoding.js";
 
@@ -285,5 +286,51 @@ describe("loadPublicKey", () => {
     expect(await code(loadPublicKey({ ...a.publicDoc, publicKey: "AAAA" }))).toBe("bad-key");
     expect(await code(loadPublicKey({ ...a.publicDoc, alg: "RSA" }))).toBe("bad-key");
     expect(await code(loadPublicKey(null))).toBe("bad-key");
+  });
+});
+
+describe("フォーム一式（一括暗号化）", () => {
+  const fctx = { form: "/contact", field: "sealform" };
+
+  it("往復でき、空欄・未選択も中に含まれる", async () => {
+    const { kp, key } = await setup();
+    const fields: [string, string[]][] = [["name", ["山田"]], ["tel", [""]], ["topics", ["a", "b"]], ["agree", []]];
+    const token = await sealForm(key, fields, fctx);
+    expect(isSealedForm(token)).toBe(true);
+    expect(isSealed(token)).toBe(false); // 文字列の暗号文とは区別する
+    expect(inspect(token).kind).toBe("form");
+    const r = await openForm(entry(kp), token, fctx);
+    expect(r.fields).toEqual(fields);
+    expect((await openAny(entry(kp), token)).fields).toEqual(fields);
+  });
+
+  it("どの欄が空かで暗号文の長さが変わらない（256 バイト単位）", async () => {
+    const { key } = await setup();
+    const a = await sealForm(key, [["name", ["山田太郎"]], ["tel", ["090-0000-0000"]]], fctx);
+    const b = await sealForm(key, [["name", [""]], ["tel", [""]]], fctx);
+    expect(a.length).toBe(b.length);
+  });
+
+  it("open() ではフォーム一式を開かず、openForm() では文字列の暗号文を開かない", async () => {
+    const { kp, key } = await setup();
+    const form = await sealForm(key, [["x", ["1"]]], fctx);
+    const text = await seal(key, "1", ctx);
+    expect(await code(open(entry(kp), form))).toBe("wrong-kind");
+    expect(await code(openForm(entry(kp), text))).toBe("wrong-kind");
+    expect((await openAny(entry(kp), text)).fields).toEqual([["body", ["1"]]]);
+  });
+
+  it("見出しの種類を text に書き換えると復号に失敗する", async () => {
+    const { kp, key } = await setup();
+    const [, , r, body] = (await sealForm(key, [["x", ["1"]]], fctx)).split(".");
+    const meta = b64url(new TextEncoder().encode(JSON.stringify({ v: 2, f: "/contact", n: "sealform", t: 1, k: "text" })));
+    expect(await code(open(entry(kp), `sf2.${meta}.${r}.${body}`))).toBe("decrypt-failed");
+  });
+
+  it("項目名の重複・空の項目名・多すぎる項目は暗号化しない", async () => {
+    const { key } = await setup();
+    expect(await code(sealForm(key, [["a", []], ["a", []]], fctx))).toBe("bad-token");
+    expect(await code(sealForm(key, [["", ["1"]]], fctx))).toBe("bad-token");
+    expect(await code(sealForm(key, Array.from({ length: MAX_FORM_FIELDS + 1 }, (_, i) => [`f${i}`, []]), fctx))).toBe("bad-token");
   });
 });

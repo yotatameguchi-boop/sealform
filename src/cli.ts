@@ -10,7 +10,7 @@ import {
   isSealedFile,
   loadKeys,
   loadPublicKey,
-  open,
+  openAny,
   openFile,
   safeFileName,
   SealformError,
@@ -47,10 +47,11 @@ const HELP = `sealform ${__SEALFORM_VERSION__} — Web フォームをブラウ�
   sealform recovery import [--out <dir>]
       復旧コードから秘密鍵ファイルを作り直す（新しいパスフレーズを決める）
 
-  sealform check <url> [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...]
+  sealform check <url> [--fingerprint <SHA256:...>...] [--form-action <path>...] [--sealed-field <name>...] [--bundle]
                       [--script-hash <sha384-...>] [--json]
       公開中のページを外から点検する（JS・公開鍵の差し替え、送信ボタンの保護など）
       --form-action と --sealed-field で、守られているべきフォームと項目を登録できる
+      --bundle は、一括暗号化（data-sealform-bundle）が外されていないかも確かめる
       問題があれば終了コード 1。定期実行して改ざんを検知する用途を想定
       ※ 点検に通っても、そのページで実際に暗号化されることまでは保証しない
 
@@ -245,9 +246,16 @@ async function cmdOpen(args: string[]) {
 
   for (const t of tokens) {
     try {
-      const r = await open(ring, t, expect);
-      report(true, { form: r.form, field: r.field, sealedAt: r.sealedAt.toISOString(), value: r.plaintext },
-        `[${r.sealedAt.toISOString()}] ${r.form} / ${r.field}\n${r.plaintext}\n`);
+      const r = await openAny(ring, t, expect);
+      if (r.kind === "form") {
+        const body = r.fields.map(([n, vs]) => `${n}: ${vs.length === 0 ? "（未選択）" : vs.join(" / ")}`).join("\n");
+        report(true, { form: r.form, field: r.field, kind: "form", sealedAt: r.sealedAt.toISOString(), fields: Object.fromEntries(r.fields) },
+          `[${r.sealedAt.toISOString()}] ${r.form}（一括）\n${body}\n`);
+      } else {
+        const value = r.fields[0]![1][0]!;
+        report(true, { form: r.form, field: r.field, sealedAt: r.sealedAt.toISOString(), value },
+          `[${r.sealedAt.toISOString()}] ${r.form} / ${r.field}\n${value}\n`);
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       report(false, { error: msg, token: t.slice(0, 40) + "…" }, `✗ ${msg}（${t.slice(0, 40)}…）\n`);
@@ -331,6 +339,7 @@ async function cmdCheck(args: string[]) {
       fingerprint: { type: "string", multiple: true },
       "form-action": { type: "string", multiple: true },
       "sealed-field": { type: "string", multiple: true },
+      bundle: { type: "boolean" },
       "script-hash": { type: "string", multiple: true },
       json: { type: "boolean" },
     },
@@ -342,6 +351,7 @@ async function cmdCheck(args: string[]) {
     knownScriptHashes: [...(await bundledScriptHashes()), ...(values["script-hash"] ?? [])],
     formActions: values["form-action"],
     sealedFields: values["sealed-field"],
+    requireBundle: values.bundle,
   });
   const worst = worstLevel(findings);
   if (values.json) console.log(JSON.stringify({ url, result: worst, findings, note: CHECK_SCOPE_NOTE }, null, 2));
