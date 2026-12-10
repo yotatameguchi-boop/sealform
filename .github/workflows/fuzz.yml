@@ -13,7 +13,8 @@ permissions:
   contents: read
 jobs:
   fuzz:
-    runs-on: ubuntu-latest
+    # Python 3.9 を入れるため 24.04 に固定する（26.04 には無い）
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
