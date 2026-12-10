@@ -20,7 +20,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}  # --provenance が GitHub CLI（ランナーに入っている）で使う
         run: |
-          npx --yes github:yotatameguchi-boop/sealform#v0.5.0 check "https://example.org/contact" \
+          npx --yes github:yotatameguchi-boop/sealform#v0.5.1 check "https://example.org/contact" \
             --form-action /contact --sealed-field message \
             --fingerprint "SHA256:ここに keygen で表示された指紋" \
             --provenance

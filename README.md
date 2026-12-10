@@ -20,10 +20,10 @@
 > 状態: v0.5（試作）。暗号の専門家による第三者レビューはまだ受けていません。npm には公開していません。GitHub から直接入れられます（インストール時に自動でビルドされます）。
 >
 > ```bash
-> npm install github:yotatameguchi-boop/sealform#v0.5.0
+> npm install github:yotatameguchi-boop/sealform#v0.5.1
 > ```
 >
-> 以下の `npx sealform` は、入れたあとならそのまま、入れずに使うなら `npx github:yotatameguchi-boop/sealform#v0.5.0` に読み替えてください。ビルド済みの `sealform.js`・復号ツールの HTML・WordPress プラグインの zip は [Releases](https://github.com/yotatameguchi-boop/sealform/releases) からダウンロードできます。本番の重要なデータに使う前に、下の「守れないもの」を読んでください。
+> 以下の `npx sealform` は、入れたあとならそのまま、入れずに使うなら `npx github:yotatameguchi-boop/sealform#v0.5.1` に読み替えてください。ビルド済みの `sealform.js`・復号ツールの HTML・WordPress プラグインの zip は [Releases](https://github.com/yotatameguchi-boop/sealform/releases) からダウンロードできます。本番の重要なデータに使う前に、下の「守れないもの」を読んでください。
 
 ## はじめかた（3ステップ）
 

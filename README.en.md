@@ -20,10 +20,10 @@ Your server, database, logs and CDN only ever see ciphertext. Only the people ho
 > Status: v0.4, experimental. It has **not** been reviewed by an independent cryptographer yet. It is not published to npm. Install it straight from GitHub (it builds itself on install):
 >
 > ```bash
-> npm install github:yotatameguchi-boop/sealform#v0.5.0
+> npm install github:yotatameguchi-boop/sealform#v0.5.1
 > ```
 >
-> Without installing, read `npx sealform` below as `npx github:yotatameguchi-boop/sealform#v0.5.0`. Prebuilt `sealform.js`, the offline decryption tool and the WordPress plugin zip are attached to each [release](https://github.com/yotatameguchi-boop/sealform/releases). Read "What it does not protect against" below before using it for sensitive data.
+> Without installing, read `npx sealform` below as `npx github:yotatameguchi-boop/sealform#v0.5.1`. Prebuilt `sealform.js`, the offline decryption tool and the WordPress plugin zip are attached to each [release](https://github.com/yotatameguchi-boop/sealform/releases). Read "What it does not protect against" below before using it for sensitive data.
 
 ## Quick start (3 steps)
 
